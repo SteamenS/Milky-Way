@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070c10">
+  <meta name="description" content="Интерактивная звёздная карта спринта в созвездии Лебедя. Исследуйте команды, роли и профили участников.">
+  <title>Cygnus | Атлас команд</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="crew.js"></script>
+  <script defer src="sphere.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="#map" aria-label="Cygnus, карта команд"><img src="assets/mark.svg" alt=""><b>Cygnus</b><span>Атлас команд</span></a>
+  <nav aria-label="Разделы"><button id="nav-map" aria-current="page">Карта</button><button id="nav-crew">Экипаж</button></nav>
+  <button class="help icon" aria-label="Как пользоваться картой" title="Как пользоваться картой">?</button>
+</header>
+<main>
+<section id="map-view" aria-label="Карта спринта">
+  <div id="field"><canvas id="sky" aria-hidden="true"></canvas><div id="targets" aria-label="Объекты карты"></div></div>
+  <aside class="mission">
+    <div class="section-id"><i></i><span id="section-id">Карта спринта</span></div>
+    <h1 id="sector-title">Сектор<br>Лебедя<span>.</span></h1>
+    <p id="description">Выберите созвездие, чтобы увидеть команду и связи между её участниками.</p>
+    <button id="back-map" class="back" hidden>‹ &nbsp; К сектору</button>
+    <div class="list-heading"><h2 id="list-title">Созвездия</h2><span id="count"></span></div>
+    <div id="roster"></div>
+  </aside>
+  <div class="chart-id"><span>CYG</span><small>Северный Крест</small></div>
+  <div class="tools" aria-label="Управление картой"><button class="icon" id="zoom-in" aria-label="Приблизить" title="Приблизить">+</button><button class="icon" id="zoom-out" aria-label="Отдалить" title="Отдалить">−</button><button class="icon" id="reset" aria-label="Исходный ракурс" title="Исходный ракурс">◎</button></div>
+  <div class="drag-hint"><span aria-hidden="true">⤧</span> Потяните карту для вращения</div>
+</section>
+<section id="crew-view" class="sheet" hidden>
+  <div class="section-id"><i></i>Состав спринта</div><h1>Экипаж<span>.</span></h1>
+  <div class="directory-tools"><label>Поиск сотрудника<input id="search" type="search" placeholder="Имя или должность"></label><label>Команда<select id="team-filter"><option value="">Все команды</option></select></label></div>
+  <div id="directory"></div>
+</section>
+<section id="profile-view" class="sheet" hidden>
+  <button class="back" id="back-profile">‹ &nbsp; Назад</button>
+  <div id="profile"></div>
+</section>
+</main>
+<footer><div class="legend" aria-label="Цвета ролей"><span class="legend-title">Специализации</span><span><i class="lead"></i>Руководитель</span><span><i class="dev"></i>Разработка</span><span><i class="sec"></i>ИБ</span><span><i class="hr"></i>HR</span></div><span class="demo">Демонстрационный спринт</span></footer>
+<dialog id="guide"><button class="icon close" aria-label="Закрыть">×</button><div class="section-id"><i></i>Навигация</div><h2>Как читать атлас</h2><p>Потяните сферу мышью или пальцем. Названия на карте и список слева ведут к командам.</p><p>У руководителя двойное кольцо. Наведите курсор на сотрудника, чтобы подсветить связь с его начальником. Нажмите на звезду для просмотра профиля.</p><p>Тусклые точки и подписанные звёзды Северного Креста служат ориентирами. Команды и биографии в этом спринте вымышлены.</p><button class="action">К атласу</button></dialog>
+<div id="intro" hidden><div class="flight"></div><img src="assets/mark.svg" alt=""><span>Добро пожаловать на борт</span><strong>Сектор Лебедя</strong><button>Пропустить вступление</button></div>
+<noscript><p>Для вращения карты и просмотра профилей включите JavaScript в браузере.</p></noscript>
+</body>
+</html>
