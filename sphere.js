@@ -1,175 +1,258 @@
 "use strict";
+const TAU=Math.PI*2;
+const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+const mix=(a,b,t)=>a+(b-a)*t;
+const curve=t=>t*t*t*(t*(t*6-15)+10);
+const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
+const celestial=(lon,lat,r=1)=>[r*Math.sin(lon)*Math.cos(lat),r*Math.sin(lat),r*Math.cos(lon)*Math.cos(lat)];
+
 class SkyMap {
-  constructor(field, onTeam, onPerson) {
-    this.field=field; this.canvas=field.querySelector("canvas"); this.ctx=this.canvas.getContext("2d");
-    this.labels=field.querySelector("#targets"); this.onTeam=onTeam; this.onPerson=onPerson;
-    this.yaw=0; this.pitch=0; this.zoom=1; this.target=[0,0,1]; this.saved=[0,0,1];
-    this.pointer=[0,0]; this.spots=[]; this.astro=[]; this.hot=null; this.reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  constructor(field,onTeam,onPerson){
+    this.field=field;this.onTeam=onTeam;this.onPerson=onPerson;
+    this.canvas=field.querySelector("canvas");this.c=this.canvas.getContext("2d",{alpha:false});
+    this.labels=field.querySelector("#targets");this.area=document.getElementById("map-window");
+    this.reduce=matchMedia("(prefers-reduced-motion: reduce)");
+    this.yaw=0;this.pitch=0;this.targetYaw=0;this.targetPitch=0;this.zoom=1;this.desiredZoom=1;
+    this.focus=teams.map(()=>0);
+    this.active=true;this.entrance=1;this.hot=null;this.hitPoints=[];
     let seed=41428;
-    const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-    this.stars=Array.from({length:1900},()=>({lon:rand()*Math.PI*2,lat:Math.asin(rand()*2-1),size:.28+rand()**3*1.45,a:.2+rand()*.65}));
-    this.distant=Array.from({length:190},()=>[rand(),rand(),rand()]);
-    this.landmarks=[["Денеб",310.358,45.28],["Садр",305.557,40.26],["Альбирео",292.680,27.96],["Альджанах",311.553,33.97],["Фаварис",296.244,45.13]].map(([name,ra,dec])=>({name,lon:(305-ra)*.037,lat:(dec-38)*.038}));
-    this.texture=new Image(); this.texture.onload=()=>this.redraw(); this.texture.src="assets/sky/cygnus-rift.jpg";
-    this.active=true; this.bind(); this.setLabels(); new ResizeObserver(()=>this.resize()).observe(field);
+    const sample=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+    this.stars=Array.from({length:2950},()=>{
+      const position=celestial(sample()*TAU,Math.asin(2*sample()-1),16+10*sample());
+      const brightness=sample();
+      return {position,brightness,size:.23+brightness**5*.86,tint:sample(),glow:sample()>.982};
+    });
+    this.anchors=[["Денеб",310.358,45.28],["Садр",305.557,40.26],["Альбирео",292.680,27.96],["Альджанах",311.553,33.97],["Фаварис",296.244,45.13]];
+    this.groups=teams.map((team,i)=>{
+      const crew=members(team);
+      const center=[team.position[0]*1.67,team.position[1]*.69];
+      const points=team.shape.map(([x,y],j)=>celestial(center[0]+x*1.65,center[1]+y*1.3,[1.15,.84,1.22,.91,1.32][(i+j)%5]));
+      const teamLabel=this.label(team,false,i);
+      const names=crew.map(person=>this.label(person,true,i));
+      return {team,i,crew,center,points,teamLabel,names};
+    });
+    this.bind();const observer=new ResizeObserver(()=>this.resize());observer.observe(field);observer.observe(this.area);
     this.resize();
   }
-  resize() {
-    const {width:w,height:h}=this.field.getBoundingClientRect(); if(!w||!h)return;
-    this.w=w; this.h=h; const ratio=Math.min(devicePixelRatio||1,2);
-    this.canvas.width=Math.round(w*ratio); this.canvas.height=Math.round(h*ratio); this.ctx.setTransform(ratio,0,0,ratio,0,0);
-    this.r=Math.min(w*.443,h*.433); this.cx=w*.51; this.cy=h*.485; this.redraw();
+  label(obj,person,i){
+    const b=document.createElement("button");b.className=person?"sky-label person-label":"sky-label";
+    b.style.setProperty("--accent",person?roles[obj.role].color:obj.color);
+    const title=document.createElement("b");title.textContent=obj.name;b.append(title);
+    b.setAttribute("aria-label",person?obj.name+", "+obj.job:"Созвездие "+obj.name);
+    b.onclick=()=>person?this.onPerson(obj):this.onTeam(obj);
+    const highlight=enabled=>{this.hot=enabled?obj:null;this.redraw()};
+    b.onmouseenter=b.onfocus=()=>highlight(true);b.onmouseleave=b.onblur=()=>highlight(false);
+    this.labels.append(b);return b;
   }
-  project(lon,lat,r=this.r*this.zoom) {
-    const d=lon-this.yaw, cl=Math.cos(lat), sl=Math.sin(lat), z=cl*Math.cos(d), cp=this.cp, sp=this.sp;
-    return {x:this.cx+r*cl*Math.sin(d),y:this.cy-r*(sl*cp-z*sp),z:z*cp+sl*sp};
+  resize(){
+    const f=this.field.getBoundingClientRect(),a=this.area.getBoundingClientRect();
+    if(!f.width||!a.width)return;
+    this.w=f.width;this.h=f.height;this.zone={x:a.left-f.left,y:a.top-f.top,w:a.width,h:a.height};
+    const d=Math.min(devicePixelRatio||1,1.7);
+    if(this.canvas.width!==Math.round(f.width*d)||this.canvas.height!==Math.round(f.height*d)){
+      this.canvas.width=Math.round(f.width*d);this.canvas.height=Math.round(f.height*d);this.c.setTransform(d,0,0,d,0,0);
+    }
+    this.redraw();
   }
-  bind() {
+  bind(){
     const f=this.field;
+    const pointer=e=>{const b=f.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top]};
     f.addEventListener("pointerdown",e=>{
       if(e.button!==0||e.target.closest("button"))return;
-      this.drag={x:e.clientX,y:e.clientY,id:e.pointerId, yaw:this.yaw,pitch:this.pitch};
-      f.setPointerCapture(e.pointerId); f.classList.add("dragging");
+      if(this.drag||this.entrance<.98)return;
+      this.pose=null;
+      this.drag={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:this.yaw,pitch:this.pitch,moved:false};
+      f.setPointerCapture(e.pointerId);f.classList.add("dragging");
     });
-    f.addEventListener("pointermove",e=>{
-      const b=f.getBoundingClientRect(); this.pointer=[(e.clientX-b.left)/b.width-.5,(e.clientY-b.top)/b.height-.5];
-      if(this.drag && e.pointerId===this.drag.id){
-        const k=1/(this.r*this.zoom);
-        this.yaw=this.drag.yaw-(e.clientX-this.drag.x)*k;
-        this.pitch=Math.max(-1.35,Math.min(1.35,this.drag.pitch+(e.clientY-this.drag.y)*k));
-        this.target=[this.yaw,this.pitch,this.zoom];
+    document.addEventListener("pointermove",e=>{
+      if(!this.active)return;
+      const [x,y]=pointer(e);
+      if(this.drag?.id===e.pointerId){
+        const dx=e.clientX-this.drag.x,dy=e.clientY-this.drag.y;
+        if(!this.drag.moved&&Math.hypot(dx,dy)<5)return;
+        this.drag.moved=true;
+        this.targetYaw=this.drag.yaw-dx*TAU/(Math.max(300,this.zone.w)*this.zoom);
+        this.targetPitch=clamp(this.drag.pitch+dy/(this.zone.h*this.zoom)*1.3,-.67,.67);
+      }else if(e.target===this.canvas||e.target===f){
+        const hit=this.pick(x,y);this.hot=hit?.obj||null;f.style.cursor=hit?"pointer":"";
       }
       this.redraw();
-      if(!this.drag&&!e.target.closest("button")){
-        const hit=this.pick(e.clientX-b.left,e.clientY-b.top);this.hot=hit||null;
-        f.style.cursor=hit?"pointer":"";
-        f.title=hit?(this.team?hit.name+" — "+hit.job:hit.name):"";
-      }
     });
     f.addEventListener("pointerup",e=>{
-      if(!this.drag||Math.hypot(e.clientX-this.drag.x,e.clientY-this.drag.y)>5)return;
-      const b=f.getBoundingClientRect(),hit=this.pick(e.clientX-b.left,e.clientY-b.top);
-      if(hit){if(this.team)this.onPerson(hit);else this.onTeam(hit)}
+      if(this.drag?.id!==e.pointerId)return;
+      if(!this.drag.moved){
+        const p=this.pick(...pointer(e));if(p)p.person?this.onPerson(p.obj):this.onTeam(p.obj);
+      }
+      this.endDrag();
     });
-    for(const ev of ["pointerup","pointercancel","lostpointercapture"]) f.addEventListener(ev,()=>{this.drag=null;f.classList.remove("dragging")});
-    f.addEventListener("pointerleave",()=>{if(!this.drag){this.pointer=[0,0];this.redraw()}});
-    f.addEventListener("wheel",e=>{if(e.ctrlKey||Math.abs(e.deltaY)<1)return; e.preventDefault();this.scale(e.deltaY<0?1.12:1/1.12)}, {passive:false});
+    for(const ev of ["pointercancel","lostpointercapture"])f.addEventListener(ev,()=>this.endDrag());
+    f.addEventListener("pointerleave",()=>{if(!this.drag){this.hot=null;this.redraw()}});
+    f.addEventListener("wheel",e=>{if(e.ctrlKey||innerWidth<=730)return;e.preventDefault();this.scale(e.deltaY<0?1.1:1/1.1)},{passive:false});
+    this.reduce.addEventListener("change",()=>this.redraw());
   }
+  endDrag(){this.drag=null;this.field.classList.remove("dragging")}
   pick(x,y){
-    for(const team of this.team?[this.team]:teams){
-      for(const [i,[dl,db]] of team.shape.entries()){
-        const p=this.project(team.position[0]+dl,team.position[1]+db);
-        if(p.z>.07&&Math.hypot(x-p.x,y-p.y)<15)return this.team?members(team)[i]:team;
+    let best=null,dist=Infinity;
+    for(const p of this.hitPoints){const d=Math.hypot(x-p.x,y-p.y);if(d<p.radius&&d<dist){best=p;dist=d}}
+    return best;
+  }
+  scale(k){this.pose=null;this.desiredZoom=clamp(this.desiredZoom*k,.75,4.1);this.redraw()}
+  fly(lon,lat,zoom){
+    this.pose={from:[this.yaw,this.pitch,this.zoom],to:[this.yaw+wrap(lon-this.yaw),lat,zoom],start:performance.now()};
+    this.redraw();
+  }
+  reset(){const g=this.groups.find(g=>g.team===this.team);this.fly(...(g?.center||[0,0]),g?2.45:1)}
+  select(team){
+    if(!this.team&&team)this.saved={yaw:this.yaw,pitch:this.pitch,zoom:this.desiredZoom};
+    const g=this.groups.find(g=>g.team===team);
+    if(g)this.fly(...g.center,2.45);
+    else if(this.saved)this.fly(this.saved.yaw,this.saved.pitch,this.saved.zoom);
+    this.flight={start:performance.now(),from:this.focus.slice(),to:teams.map(t=>t===team?1:0)};
+    this.team=team;this.hot=null;this.redraw();
+  }
+  redraw(){if(this.active&&!this.frame)this.frame=requestAnimationFrame(t=>{this.frame=0;this.draw(t)})}
+  // One camera projects every world position. Dragging changes orientation, never an object's coordinates.
+  project(position){
+    const x=position[0]-this.eye[0],y=position[1]-this.eye[1],z=position[2]-this.eye[2];
+    const delta=wrap(Math.atan2(x,z)-this.cameraYaw);
+    const latitude=Math.atan2(y,Math.hypot(x,z))-this.cameraPitch;
+    const edge=Math.sin(delta*.5)**2;
+    const horizontal=delta+.28*Math.sin(delta);
+    return {
+      x:this.centerX+horizontal*this.zone.w*.286*this.zoom,
+      y:this.centerY-latitude*this.zone.h*.99*this.zoom*(1-.38*edge)+this.zone.h*.10*edge,
+      distance:Math.hypot(x,y,z), angle:delta
+    };
+  }
+  background(){
+    const c=this.c;
+    const haze=c.createRadialGradient(this.w*.6,this.h*.48,0,this.w*.6,this.h*.48,this.w*.7);
+    haze.addColorStop(0,"#101724");haze.addColorStop(.63,"#090d13");haze.addColorStop(1,"#07090e");
+    c.fillStyle=haze;c.fillRect(0,0,this.w,this.h);
+    for(const star of this.stars){
+      const p=this.project(star.position);
+      if(p.x<-12||p.x>this.w+12||p.y<-12||p.y>this.h+12)continue;
+      const blue=star.tint>.72;
+      if(star.glow&&star.brightness>.50){
+        const radius=4+star.brightness*4;
+        const glow=c.createRadialGradient(p.x,p.y,0,p.x,p.y,radius);
+        glow.addColorStop(0,blue?"#398be2a0":"#a4c9f28c");
+        glow.addColorStop(.23,blue?"#24589356":"#6d8fb94b");glow.addColorStop(1,"#213a5b00");
+        c.fillStyle=glow;c.fillRect(p.x-radius,p.y-radius,radius*2,radius*2);
       }
+      c.globalAlpha=.13+star.brightness**2*.72;
+      c.fillStyle=blue?"#8cb9f0":star.tint<.09?"#decac2":"#d6e0ea";
+      c.beginPath();c.arc(p.x,p.y,star.size,0,TAU);c.fill();
     }
-    return null;
-  }
-  scale(k){this.target[2]=Math.max(.7,Math.min(4.5,this.target[2]*k));this.redraw()}
-  teamZoom(){return this.w<510?3.8:3}
-  reset(){this.target=this.team?[...this.team.position,this.teamZoom()]:[0,0,1]; this.redraw()}
-  select(team) {
-    if(team&&!this.team)this.saved=[this.yaw,this.pitch,this.zoom];
-    this.team=team;this.hot=null;
-    this.target=team?[...team.position,this.teamZoom()]:this.saved.slice(); this.setLabels(); this.redraw();
-  }
-  setLabels() {
-    this.labels.replaceChildren();
-    this.spots=(this.team?members(this.team):teams).map((obj,i)=>{
-      const btn=document.createElement("button"), person=!!this.team;
-      btn.className="sky-label"+(person?" person-label":"");btn.style.setProperty("--accent",person?roles[obj.role].color:obj.color);
-      btn.innerHTML=person?'<i></i><b>'+obj.name+'</b>':'<i></i><b>'+obj.name+'</b><span>›</span>';
-      btn.title=person?obj.job:"Открыть команду "+obj.name;
-      btn.setAttribute("aria-label",person?obj.name+", "+obj.job:"Созвездие "+obj.name);
-      btn.onclick=()=>person?this.onPerson(obj):this.onTeam(obj);
-      const hover=val=>{this.hot=val?obj:null;this.redraw()};
-      btn.onmouseenter=btn.onfocus=()=>hover(true);btn.onmouseleave=btn.onblur=()=>hover(false);
-      this.labels.append(btn);return {btn,obj,i};
+    c.globalAlpha=1;
+    const anchors=this.anchors.map(([,ra,dec])=>this.project(celestial(.04+(305-ra)*.037,(dec-38)*.038+.08,14)));
+    c.strokeStyle="#c6d6d230";c.lineWidth=.85;c.setLineDash([2,8]);
+    for(const i of [0,2,3,4])if(Math.abs(anchors[1].angle-anchors[i].angle)<Math.PI)this.line(anchors[1],anchors[i]);
+    c.setLineDash([]);
+    anchors.forEach((p,i)=>{
+      if(p.x<0||p.x>this.w||p.y<0||p.y>this.h)return;
+      this.star(p,i===0?1.9:1.05,"#d4e4f5",false);
+      if(i===0&&innerWidth>730){c.font="12px Segoe UI";c.fillStyle="#a9bbd4";c.fillText("Денеб",p.x+9,p.y-7)}
     });
   }
-  redraw(){
-    if(!this.frame&&this.active)this.frame=requestAnimationFrame(()=>{this.frame=0;this.draw()});
+  line(a,b){const c=this.c;c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke()}
+  star(p,r,color,leader){
+    const c=this.c,g=c.createRadialGradient(p.x,p.y,0,p.x,p.y,r*6);
+    g.addColorStop(0,color+"c8");g.addColorStop(.21,color+"94");g.addColorStop(.5,color+"26");g.addColorStop(1,color+"00");
+    c.fillStyle=g;c.fillRect(p.x-r*6,p.y-r*6,r*12,r*12);
+    c.beginPath();c.arc(p.x,p.y,r,0,TAU);c.fillStyle=color;c.fill();
+    c.fillStyle="#ffffff";c.beginPath();c.arc(p.x-r*.14,p.y-r*.20,r*.47,0,TAU);c.fill();
+    if(leader){c.lineWidth=.8;for(const size of [r+3,r+6]){c.beginPath();c.arc(p.x,p.y,size,0,TAU);c.strokeStyle=color+"99";c.stroke()}}
   }
-  path(points,stroke,width=1) {
-    const c=this.ctx;c.beginPath();let pen=false;
-    for(const p of points){if(p.z<.012){pen=false;continue} if(pen)c.lineTo(p.x,p.y);else c.moveTo(p.x,p.y);pen=true}
-    c.strokeStyle=stroke;c.lineWidth=width;c.stroke();
+  layout(){
+    return this.groups.map((g,i)=>({g,f:this.focus[i],anchor:this.project(celestial(...g.center)),points:g.points.map(p=>this.project(p))}))
+      .sort((a,b)=>a.f-b.f||b.anchor.distance-a.anchor.distance);
   }
-  dot(p,size,color){const c=this.ctx;c.beginPath();c.arc(p.x,p.y,size,0,Math.PI*2);c.fillStyle=color;c.fill()}
-  ring(x,y,r,color){const c=this.ctx;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.strokeStyle=color;c.lineWidth=1;c.stroke()}
-  gleam(p,size,color,leader=false){
-    if(p.z<=0)return;const c=this.ctx;
-    const glow=c.createRadialGradient(p.x,p.y,0,p.x,p.y,size*5);glow.addColorStop(0,color+"94");glow.addColorStop(.32,color+"39");glow.addColorStop(1,color+"00");
-    this.dot(p,size*5,glow);this.dot(p,size,color);this.dot(p,size*.42,"#fcfdff");
-    if(leader){this.ring(p.x,p.y,size+3,color+"a6");this.ring(p.x,p.y,size+6,color+"64")}
+  place(button,x,y,alpha,interactive){
+    button.style.transform="translate("+x.toFixed(1)+"px,"+y.toFixed(1)+"px) translate(-50%,-50%)";
+    button.style.opacity=alpha.toFixed(3);button.hidden=alpha<.012;button.disabled=!interactive;button.tabIndex=interactive?0:-1;
   }
-  draw() {
-    if(!this.w||!this.active)return;
+  group(n){
+    const c=this.c,{g,f,anchor,points}=n;
+    const z=this.zone;
+    const bounds={left:z.x+16,right:z.x+z.w-16,top:z.y+9,bottom:z.y+z.h-16};
+    const inside=p=>p.x>=bounds.left&&p.x<=bounds.right&&p.y>=bounds.top&&p.y<=bounds.bottom;
+    const showMarker=!inside(anchor)&&f<.55;
+    const alpha=(this.team&&this.team!==g.team ? .55 : 1)*this.entrance;
+    const edge=(a,b,opacity,color)=>{
+      const start=points[a],end=points[b];
+      if(opacity<.003||Math.abs(start.angle-end.angle)>Math.PI)return;
+      const dx=end.x-start.x,dy=end.y-start.y,cross=Math.min(Math.hypot(dx,dy)*.17,17);
+      const length=Math.hypot(dx,dy)||1;
+      c.lineCap="round";c.lineJoin="round";
+      c.beginPath();c.moveTo(start.x,start.y);
+      c.quadraticCurveTo((start.x+end.x)/2-dy/length*cross,(start.y+end.y)/2+dx/length*cross,end.x,end.y);
+      c.strokeStyle=color;c.globalAlpha=opacity*alpha*.15;c.lineWidth=f>0?7:5;c.stroke();
+      c.globalAlpha=opacity*alpha;c.lineWidth=1.8+f*.65;c.stroke();
+    };
+    for(const [a,b] of g.team.edges)edge(a,b,(1-f)*.82,g.team.color);
+    for(let i=0;i<points.length;i++){
+      const person=g.crew[i],m=g.crew.findIndex(p=>p.id===person.manager);
+      if(m>=0)edge(m,i,f*(this.hot===person?1:.65),this.hot===person?"#ffe1a8":g.team.color);
+    }
+    const sorted=points.map((p,i)=>({p,i})).sort((a,b)=>b.p.distance-a.p.distance);
+    for(const {p,i} of sorted){
+      if(p.x<-20||p.x>this.w+20||p.y<-20||p.y>this.h+20)continue;
+      const person=g.crew[i],hot=this.hot===person||this.hot===g.team;
+      const depth=clamp(1.05/p.distance,.69,1.48);
+      c.globalAlpha=alpha*(.73+.20*depth);
+      this.star(p,(2.25+f*1.35+(hot?.6:0))*depth,roles[person.role].color,person.role==="lead");
+      if(this.entrance>.5)this.hitPoints.push({x:p.x,y:p.y,obj:f>.55?person:g.team,person:f>.55,radius:f>.55?18:16});
+    }
+    c.globalAlpha=1;
+    const labelY=Math.max(...points.filter(p=>Math.abs(p.angle-anchor.angle)<Math.PI).map(p=>p.y),anchor.y)+19;
+    const markerX=clamp(anchor.x,bounds.left+32,bounds.right-32);
+    const markerY=showMarker?bounds.top+28+(bounds.bottom-bounds.top-48)*g.i/3:clamp(labelY,bounds.top+13,bounds.bottom);
+    g.teamLabel.classList.toggle("edge-label",showMarker);
+    if(showMarker)g.teamLabel.dataset.direction=anchor.x<bounds.left?"‹":anchor.x>bounds.right?"›":anchor.y<bounds.top?"↑":"↓";
+    this.place(g.teamLabel,markerX,markerY,alpha*(1-f),f<.45&&this.entrance>.5);
+    // Reserve separate lines for names that would otherwise overlap in a side view.
+    const occupied=[];
+    for(const {p,i} of sorted){
+      if(!inside(p)){this.place(g.names[i],0,0,0,false);continue}
+      const width=g.crew[i].name.length*(innerWidth<=730?6.6:7.8)+12;
+      const x=clamp(p.x,Math.max(width/2+5,this.zone.x+width/2),Math.min(this.w-width/2-5,this.zone.x+this.zone.w-width/2));
+      let y=p.y+(i%2? -20:22);
+      for(let step=0;step<7&&occupied.some(o=>Math.abs(x-o.x)<(width+o.width)/2&&Math.abs(y-o.y)<23);step++)y+=i%2?-23:23;
+      y=clamp(y,bounds.top+10,bounds.bottom-10);
+      occupied.push({x,y,width});
+      if(f>.35&&Math.abs(y-p.y)>30){c.globalAlpha=f*.45;c.strokeStyle=g.team.color;c.lineWidth=.7;this.line(p,{x,y:y+(y<p.y?8:-8)});c.globalAlpha=1}
+      this.place(g.names[i],x,y,f*alpha,f>.55&&this.entrance>.5);
+      if(this.hot===g.crew[i]&&g.crew[i].manager!=null&&f>.8){
+        const name="Руководитель · "+people[g.crew[i].manager].name;
+        c.save();c.font="12px Segoe UI";c.textAlign="center";c.shadowColor="#020509";c.shadowBlur=6;c.fillStyle="#f1d7b4";
+        const pad=c.measureText(name).width/2+5;c.fillText(name,clamp(x,pad,this.w-pad),y+20);c.restore();
+      }
+    }
+  }
+  draw(t){
+    if(!this.active||!this.zone)return;
+    const reduced=this.reduce.matches,dt=Math.min(64,t-(this.lastTime||t-17));this.lastTime=t;
     let moving=false;
-    ["yaw","pitch","zoom"].forEach((key,i)=>{const d=this.target[i]-this[key];if(Math.abs(d)>.0005&&!this.reduce.matches){this[key]+=d*.13;moving=true}else this[key]=this.target[i]});
-    this.cp=Math.cos(this.pitch);this.sp=Math.sin(this.pitch);
-    const c=this.ctx,R=this.r*this.zoom,X=this.cx,Y=this.cy,w=this.w,h=this.h,pi=Math.PI;
-    c.clearRect(0,0,w,h);
-    for(const [x,y,a] of this.distant){this.dot({x:x*w+this.pointer[0]*5*a,y:y*h+this.pointer[1]*5*a},.35+a*.65,"rgba(154,177,190,"+(.13+a*.27)+")")}
-    c.save();c.beginPath();c.arc(X,Y,R,0,2*pi);c.clip();c.fillStyle="#101b25";c.fillRect(0,0,w,h);
-    if(this.texture.naturalWidth){
-      // Longitude strips curve toward the limb. Repeat the panorama across its seamless meridian.
-      const im=this.texture, slices=132,step=2*R/slices;
-      for(let i=0;i<slices;i++){
-        const a=i*2/slices-1,b=(i+1)*2/slices-1;
-        const u=(Math.asin(a)+this.yaw)/(2*pi)+.50, du=(Math.asin(b)-Math.asin(a))/(2*pi);
-        const sx=((u%1+1)%1)*im.width,sw=du*im.width;
-        const dh=2.3*R*(.65+.35*Math.sqrt(1-a*a)),dy=Y-dh/2+this.pitch*R*.5;
-        const wrap=Math.min(sw,im.width-sx),dw=(step+1)*wrap/sw;
-        c.drawImage(im,sx,0,wrap,im.height,X+a*R,dy,dw,dh);
-        if(wrap<sw)c.drawImage(im,0,0,sw-wrap,im.height,X+a*R+dw,dy,step+1-dw,dh);
-      }
+    if(this.flight){const p=reduced?1:clamp((t-this.flight.start)/1200,0,1);this.focus=this.flight.from.map((v,i)=>mix(v,this.flight.to[i],curve(p)));if(p===1)this.flight=null;else moving=true}
+    if(this.pose){
+      const p=reduced?1:clamp((t-this.pose.start)/1280,0,1);
+      const [yaw,pitch,zoom]=this.pose.from.map((v,i)=>mix(v,this.pose.to[i],curve(p)));
+      this.yaw=this.targetYaw=yaw;this.pitch=this.targetPitch=pitch;this.zoom=this.desiredZoom=zoom;
+      if(p===1)this.pose=null;else moving=true;
+    }else{
+      const k=reduced?1:1-Math.exp(-dt/65);
+      this.yaw=mix(this.yaw,this.targetYaw,k);this.pitch=mix(this.pitch,this.targetPitch,k);this.zoom=mix(this.zoom,this.desiredZoom,k);
+      moving=moving||Math.abs(this.zoom-this.desiredZoom)+Math.abs(this.yaw-this.targetYaw)+Math.abs(this.pitch-this.targetPitch)>.0005;
     }
-    const rim=c.createRadialGradient(X-R*.24,Y-R*.22,R*.18,X,Y,R);
-    rim.addColorStop(0,"#2944550b");rim.addColorStop(.84,"#243e5210");rim.addColorStop(.98,"#86b4c423");rim.addColorStop(1,"#a3c6d547");
-    c.fillStyle=rim;c.fillRect(0,0,w,h);
-    const grid="rgba(150,185,196,.12)";
-    for(let i=0;i<16;i++){const pts=[];for(let j=0;j<=60;j++)pts.push(this.project(i*pi/8,-pi/2+j*pi/60));this.path(pts,grid,.7)}
-    for(let i=-3;i<=3;i++){const pts=[];for(let j=0;j<=120;j++)pts.push(this.project(j*pi/60,i*pi/8));this.path(pts,grid,.7)}
-    const dx=this.reduce.matches?0:this.pointer[0]*3,dy=this.reduce.matches?0:this.pointer[1]*3;
-    for(const star of this.stars){const p=this.project(star.lon,star.lat);if(p.z<0)continue;p.x+=dx*p.z;p.y+=dy*p.z;
-      this.dot(p,star.size*(.6+.4*p.z),"rgba(207,222,230,"+star.a*(.46+.54*p.z)+")")}
-    const anchors=this.landmarks.map(s=>this.project(s.lon,s.lat));
-    c.setLineDash([2,5]);for(const i of [0,2,3,4])this.path([anchors[1],anchors[i]],"#aec6ce55");c.setLineDash([]);
-    anchors.forEach((p,i)=>{if(p.z<=0)return;this.gleam(p,i===0?2.45:1.55,"#e8e1c7");
-      if(!this.team&&(i===0||i===2)){c.font="12px Consolas, monospace";c.fillStyle="#d6d3c4";c.fillText(this.landmarks[i].name,p.x+8,p.y-7)}});
-    for(const team of teams){
-      const group=members(team),selected=team===this.team,muted=this.team&&!selected;
-      const pts=team.shape.map(([x,y])=>this.project(team.position[0]+x,team.position[1]+y));
-      const stroke=team.color+(muted?"20":this.hot===team?"ff":"ae");
-      if(selected){
-        group.forEach((person,i)=>{const mi=group.findIndex(m=>m.id===person.manager);
-          if(mi>=0)this.path([pts[mi],pts[i]],this.hot===person?"#fff0cc":stroke,this.hot===person?2:1.2)});
-      }else for(const [a,b] of team.edges)this.path([pts[a],pts[b]],stroke,1.3);
-      pts.forEach((p,i)=>{if(!muted)this.gleam(p,selected?4:2.9,roles[group[i].role].color,group[i].role==="lead");else if(p.z>0)this.dot(p,2,stroke)});
-      if(!this.team){const anchor=this.project(team.position[0],team.position[1]-.16);this.place(this.spots.find(s=>s.obj===team).btn,anchor)}
-      if(selected)pts.forEach((p,i)=>this.place(this.spots[i].btn,p,i%2===0?18:-22));
-      if(selected&&this.hot&&this.hot.manager!=null){
-        const k=group.indexOf(this.hot), manager=people[this.hot.manager];
-        if(k>=0&&pts[k].z>0){
-          const p=pts[k], end={x:Math.min(w-80,Math.max(80,p.x)),y:Math.min(h-40,Math.max(35,p.y+(k%2===0?-47:47))),z:1};
-          c.setLineDash([2,4]);this.path([p,end],"#dec19890");c.setLineDash([]);
-          c.font="13px Segoe UI, sans-serif";c.textAlign="center";const msg="Руководитель · "+manager.name;
-          const width=c.measureText(msg).width+14;end.x=Math.max(width/2+2,Math.min(w-width/2-2,end.x));
-          c.fillStyle="#0a1017ef";c.fillRect(end.x-width/2,end.y-13,width,20);c.fillStyle="#f1d7b4";c.fillText(msg,end.x,end.y+1);c.textAlign="start";
-        }
-      }
-    }
-    c.restore();this.ring(X,Y,R,"#a0bbc366");
-    if(!this.team){
-      this.ring(X,Y,R+7,"#53646e55");
-      for(let i=0;i<180;i++){const a=i*pi/90,l=i%15===0?8:i%5===0?5:2;
-        const cs=Math.cos(a),sn=Math.sin(a);this.path([{x:X+(R+9)*cs,y:Y+(R+9)*sn,z:1},{x:X+(R+9+l)*cs,y:Y+(R+9+l)*sn,z:1}],i%15?"#8b9fa24f":"#d9b786aa",.8)}
-    }
-    if(moving)this.redraw();
-  }
-  place(btn,p,offset=0){
-    const outside=p.z<.075||p.x<12||p.x>this.w-12||p.y+offset<12||p.y+offset>this.h-12;
-    btn.hidden=outside;if(outside)return;
-    btn.style.left=p.x+"px";btn.style.top=(p.y+offset)+"px";
+    const entering=this.revealAt!=null;
+    if(entering){this.entrance=reduced?1:curve(clamp((t-this.revealAt)/1050,0,1));if(this.entrance>=1)this.revealAt=null}
+    this.cameraYaw=this.yaw+(1-this.entrance)*.035;
+    this.cameraPitch=this.pitch;
+    this.centerX=this.zone.x+this.zone.w*.5;this.centerY=this.zone.y+this.zone.h*.49;
+    this.eye=celestial(this.cameraYaw+Math.PI*.52,this.cameraPitch*.55,.105);
+    this.background();this.hitPoints=[];
+    for(const node of this.layout())this.group(node);
+    if(moving||entering)this.redraw();
   }
 }

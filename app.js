@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const portraitFiles={bf:"amina",bm:"malik",wf:"vera",wm:"lev",ik:"irina"};
 const map=new SkyMap($("field"),team=>navigate("team/"+team.id),p=>openPerson(p));
 const guide=$("guide"), views=[$("map-view"),$("crew-view"),$("profile-view")];
-let section="",currentTeam=null,origin="map",orbitFrame=0;
+let section="",currentTeam=null,origin="map",disposeBust=null;
 const path=()=>location.hash.slice(1)||"map";
 function navigate(route){if(route!==path())location.hash=route;else render()}
 function openPerson(person){if(section!=="person")origin=path();navigate("person/"+person.id)}
@@ -46,43 +46,22 @@ function fillDirectory(){
   $("directory").replaceChildren(...result.map(p=>row(p)));
   if(!result.length)$("directory").textContent="Сотрудники не найдены. Измените имя, должность или команду.";
 }
-function startOrbit(){
-  const back=document.querySelector(".orbit-back"),front=document.querySelector(".orbit-front");if(!back||!front)return;
-  function draw(t){
-    if(section!=="person")return;
-    const w=front.clientWidth,h=front.clientHeight;if(!w||!h){orbitFrame=requestAnimationFrame(draw);return}
-    const dpr=Math.min(devicePixelRatio||1,2),angle=map.reduce.matches ? .72 : t/2200;
-    const point=a=>{const x=Math.cos(a)*w*.48,y=Math.sin(a)*h*.12;return [w*.5+x*.94+y*.34,h*.51-x*.34+y*.94]};
-    for(const [canvas,top] of [[back,false],[front,true]]){
-      if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)}
-      const c=canvas.getContext("2d");c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);c.lineWidth=1;c.strokeStyle=top?"#e1bd8660":"#a1bcc04d";c.beginPath();
-      for(let i=0;i<=80;i++){const p=point((top?0:Math.PI)+i*Math.PI/80);if(i===0)c.moveTo(...p);else c.lineTo(...p)}c.stroke();
-      if((Math.sin(angle)>=0)===top){
-        const [x,y]=point(angle);c.save();c.translate(x,y);c.rotate(-.5+Math.cos(angle)*.25);
-        c.fillStyle="#6a8594";c.fillRect(-10,-2,7,5);c.fillRect(4,-2,7,5);c.fillStyle="#ead4ac";c.beginPath();c.moveTo(6,0);c.lineTo(-2,-4);c.lineTo(-4,3);c.closePath();c.fill();
-        c.fillStyle="#8acbe8";c.shadowColor="#8acbe8";c.shadowBlur=6;c.fillRect(-4,0,2,2);c.restore();
-      }
-    }
-    if(!map.reduce.matches)orbitFrame=requestAnimationFrame(draw);
-  }
-  orbitFrame=requestAnimationFrame(draw);
-}
 function fillProfile(p){
   const team=teamOf(p), manager=p.manager==null?"Руководит командой":'<button class="manager-link" id="manager">'+managerName(p)+'</button>';
   const backLabel=origin==="crew"?"К экипажу":origin.startsWith("team/")?"К команде":"К сектору";
   $("back-profile").textContent="‹  "+backLabel;
   $("profile").innerHTML='<div class="profile-title"><div class="section-id"><i></i>Личное дело</div><h1>'+p.name+'</h1><p>'+p.job+' · '+team.name+'</p></div>'+
     '<div class="profile-grid"><div class="panel"><h2>Резюме</h2><dl><dt>Специализация</dt><dd>'+p.focus+'</dd><dt>Опыт работы</dt><dd>'+years(p.years)+'</dd><dt>Команда спринта</dt><dd><button class="manager-link" id="profile-team">'+team.name+'</button></dd><dt>Подчинение</dt><dd>'+manager+'</dd></dl></div>'+
-    '<div class="portrait"><canvas class="orbit-back" aria-hidden="true"></canvas><img alt="Демонстрационный 3D-портрет — '+p.name+'" src="assets/portraits/'+portraitFiles[p.portrait]+'.webp"><canvas class="orbit-front" aria-hidden="true"></canvas></div>'+
+    '<div class="portrait"></div>'+
     '<div class="panel"><h2>Характеристика</h2><h3>Сильная сторона</h3><p>'+p.strength+'</p><h3>Вклад в спринт</h3><p>'+p.work+'</p></div></div>';
   if($("manager"))$("manager").onclick=()=>openPerson(people[p.manager]);
-  $("profile-team").onclick=()=>navigate("team/"+team.id);startOrbit();
+  $("profile-team").onclick=()=>navigate("team/"+team.id);disposeBust=window.mountBust(document.querySelector(".portrait"),portraitFiles[p.portrait],p.name);
 }
 function render(){
   let [type,id]=path().split("/");const team=teams.find(t=>t.id===id),person=people.find(p=>String(p.id)===id);
   if((type==="team"&&!team)||(type==="person"&&!person)||!["map","crew","team","person"].includes(type))type="map";
   const last=section;section=type;const index=type==="person"?2:type==="crew"?1:0;
-  views.forEach((v,i)=>v.hidden=i!==index);map.active=index===0;cancelAnimationFrame(orbitFrame);
+  views.forEach((v,i)=>v.hidden=i!==index);map.active=index===0;$("field").hidden=!map.active; if(disposeBust){disposeBust();disposeBust=null}
   for(const [i,node] of [$("nav-map"),$("nav-crew")].entries()){
     const active=(type==="crew"||type==="person"&&origin==="crew")?1:0;
     if(i===active)node.setAttribute("aria-current","page");else node.removeAttribute("aria-current");
@@ -102,17 +81,12 @@ window.addEventListener("hashchange",render);render();
 function welcome(){
   if(path()!=="map"||map.reduce.matches)return;
   try{if(sessionStorage.getItem("cygnus-intro"))return;sessionStorage.setItem("cygnus-intro","seen")}catch{}
-  const intro=$("intro"),flight=intro.querySelector(".flight");intro.hidden=false;
-  const regions=[document.querySelector("header"),document.querySelector("main"),document.querySelector("footer")];
+  const intro=$("intro");intro.hidden=false;map.entrance=0;map.redraw();document.body.classList.add("welcoming");
+  const regions=[document.querySelector("header"),document.querySelector("main"),document.querySelector("footer"),map.labels];
   regions.forEach(el=>el.inert=true);
-  for(let i=0;i<110;i++){
-    const star=document.createElement("i");star.style.setProperty("--angle",(i*137.508)+"deg");star.style.setProperty("--dist",(3+i*31%53)+"vmax");flight.append(star);
-  }
-  const finish=()=>{intro.hidden=true;regions.forEach(el=>el.inert=false);flight.replaceChildren()};
-  const release=setTimeout(()=>{
-    intro.classList.add("arriving");
-    map.zoom=.68;map.target[2]=1;map.redraw();
-  },1900),end=setTimeout(finish,2750);
+  const finish=()=>{intro.hidden=true;regions.forEach(el=>el.inert=false);document.body.classList.remove("welcoming");map.entrance=1;map.redraw()};
+  const release=setTimeout(()=>{intro.classList.add("arriving");map.revealAt=performance.now();document.body.classList.remove("welcoming");map.redraw()},1850);
+  const end=setTimeout(finish,2950);
   intro.querySelector("button").onclick=()=>{clearTimeout(release);clearTimeout(end);finish()};
 }
 welcome();
