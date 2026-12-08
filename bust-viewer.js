@@ -40,6 +40,8 @@
         normals: Float32Array.from(unpack(part.normals, Int8Array), value => value / 127),
         indices: unpack(part.indices, part.indexBytes === 4 ? Uint32Array : Uint16Array),
         gloss: part.gloss ?? .25,
+        tripoSkin: Boolean(model.noraLidRelief && part.captured),
+        fineHair: part.name === "Brows and lashes",
         eyes: part.name === "Eyes",
         hair: part.name === "Hair",
         skin: /skin|derm|face|neck|ear|nose|lip|eyelid/i.test(part.name || "") ? 1 : 0
@@ -285,7 +287,7 @@
     uniform sampler2D portrait;
     uniform float hasPhoto, cutout, textured;
     uniform vec3 fabric;
-    uniform float gloss, skin, opacity, eyes, hair;
+    uniform float gloss, skin, opacity, eyes, hair, tripoSkin, fineHair;
     #ifdef SURFACE_MAP
     uniform sampler2D detailMap;
     uniform float hasDetail;
@@ -305,6 +307,15 @@
       p=fract(p*vec3(.1031,.1030,.0973));
       p+=dot(p,p.yzx+33.33);
       return fract((p.x+p.y)*p.z);
+    }
+    float skinGrain(vec3 p){
+      vec3 cell=floor(p),f=fract(p);
+      f=f*f*(3.-2.*f);
+      vec4 a=vec4(grain(cell),grain(cell+vec3(1,0,0)),grain(cell+vec3(0,1,0)),grain(cell+vec3(1,1,0)));
+      cell.z+=1.;
+      vec4 b=vec4(grain(cell),grain(cell+vec3(1,0,0)),grain(cell+vec3(0,1,0)),grain(cell+vec3(1,1,0)));
+      vec4 layer=mix(a,b,f.z);
+      return mix(mix(layer.x,layer.y,f.x),mix(layer.z,layer.w,f.x),f.y);
     }
     vec3 uniformFabric(){
       float angle=atan(vLocal.x,abs(vLocal.z)+.018);
@@ -343,6 +354,20 @@
       float weight=smoothstep(.482,.512,vPhoto.z);
       vec3 mapped=mix(texel.rgb,mix(uniformFabric(),texel.rgb,weight),skin);
       vec3 surface=mix(vColor,mapped,hasPhoto*textured*texel.a);
+      if(tripoSkin>.5){
+        // Front-view landmarks on the Tripo mesh. Preserve the waterline and
+        // correct the broad, dark band baked into the skin below each eye.
+        vec2 face=vec2(320.,496.134)+vec2(vLocal.x,-vLocal.y)*478.21;
+        bool right=face.x>320.;
+        float u=(face.x-(right?417.:234.))/(right?49.:47.);
+        float bottom=(right?363.:360.)-5.*u*u+(right?-1.:2.)*u;
+        float below=face.y-bottom;
+        float lid=(1.-smoothstep(.76,1.04,abs(u)))*smoothstep(1.,5.,below)
+                 *(1.-smoothstep(15.,26.,below))*smoothstep(.1,.22,vLocal.z);
+        vec3 cheek=vec3(.635,.414,.298);
+        float pigment=dot(surface,vec3(.30,.59,.11));
+        surface=mix(surface,cheek*(.88+.34*pigment),.72*lid);
+      }
       float bare=skin*weight;
       float amber=smoothstep(.08,.27,surface.r-surface.b);
       surface*=1.-eyes*(.14+amber*.58);
@@ -358,6 +383,19 @@
       float normalZ=sqrt(max(.12,1.-dot(normalXY,normalXY)));
       n=surfaceNormal(n,normalXY/normalZ*detailed*mix(.65,.48,bare));
       shine=mix(shine,mix(.77,.15,detail.b),detailed);
+      if(tripoSkin>.5){
+        float exposed=smoothstep(.055,.20,surface.r-surface.b)*smoothstep(.15,.32,surface.r);
+        vec3 p=vLocal*235.;
+        float resolved=1.-smoothstep(.50,1.55,max(length(dFdx(p)),length(dFdy(p))));
+        float micro=skinGrain(p)-.5;
+        base*=1.+micro*.095*exposed*resolved;
+        vec3 dx=dFdx(vWorld),dy=dFdy(vWorld);
+        vec3 a=cross(dy,n),b=cross(n,dx);
+        float area=dot(dx,a);
+        vec3 slope=(dFdx(micro)*a+dFdy(micro)*b)*sign(area)/max(abs(area),.0000001);
+        n=normalize(n-.00030*slope*exposed*resolved);
+        shine=clamp(shine+exposed*(micro*.12-.04)*resolved,0.,1.);
+      }
       #endif
       shine*=1.-hair*.34;
       vec3 light=base*vec3(.22,.24,.31);
@@ -368,6 +406,7 @@
       light+=contour*(pow(max(dot(n,teal),0.),1.8)*vec3(.026,.23,.22)+pow(max(dot(n,rose),0.),3.)*vec3(.10,.019,.054))*(1.-cutout*.72);
       light+=base*bare*vec3(.10,.024,.015)*pow(max(0.,dot(n,-white)),1.6);
       if(opacity<.9)light+=base*.64;
+      if(fineHair>.5)light=base*(.74+.27*max(0.,dot(n,white))+.08*max(0.,dot(n,rose)));
       vec3 display=light/(1.+.26*light);
       gl_FragColor=vec4(pow(clamp(display,0.,1.),vec3(1./2.2)),opacity*crop);
     }`;
@@ -388,7 +427,7 @@
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const uniforms={},attrib={};
-    for(const k of ["rotation","translate","projection","gloss","skin","opacity","hasPhoto","cutout","textured","eyes","hair","hasDetail"])uniforms[k]=gl.getUniformLocation(program,k);
+    for(const k of ["rotation","translate","projection","gloss","skin","opacity","hasPhoto","cutout","textured","eyes","hair","hasDetail","tripoSkin","fineHair"])uniforms[k]=gl.getUniformLocation(program,k);
     gl.uniform3fv(gl.getUniformLocation(program,"fabric"),fabric.map(c=>c/255));
     for(const k of ["position","normal","color","photoUV","vertexAlpha"]) {
       attrib[k]=gl.getAttribLocation(program,k);gl.enableVertexAttribArray(attrib[k]);
@@ -461,6 +500,8 @@
           gl.uniform1f(uniforms.cutout,mesh.cutout?1:0);
           gl.uniform1f(uniforms.textured,mesh.photoUV?1:0);
           gl.uniform1f(uniforms.eyes,mesh.eyes?1:0);
+          gl.uniform1f(uniforms.tripoSkin,mesh.tripoSkin?1:0);
+          gl.uniform1f(uniforms.fineHair,mesh.fineHair?1:0);
           gl.uniform1f(uniforms.hair,mesh.hair?1:0);
           gl.depthMask(mesh.alpha==null);
           if(data.indices){gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,data.indices);gl.drawElements(gl.TRIANGLES,packet.count,packet.wideIndex?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT,0);}
