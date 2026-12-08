@@ -10,9 +10,11 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="crew.js"></script>
   <script defer src="sphere.js"></script>
+  <script defer src="bust-viewer.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
+<div id="field"><canvas id="sky" aria-hidden="true"></canvas><div id="targets" aria-label="Объекты карты"></div></div>
 <header>
   <a class="brand" href="#map" aria-label="Cygnus, карта команд"><img src="assets/mark.svg" alt=""><b>Cygnus</b><span>Атлас команд</span></a>
   <nav aria-label="Разделы"><button id="nav-map" aria-current="page">Карта</button><button id="nav-crew">Экипаж</button></nav>
@@ -20,7 +22,7 @@
 </header>
 <main>
 <section id="map-view" aria-label="Карта спринта">
-  <div id="field"><canvas id="sky" aria-hidden="true"></canvas><div id="targets" aria-label="Объекты карты"></div></div>
+  <div id="map-window" aria-hidden="true"></div>
   <aside class="mission">
     <div class="section-id"><i></i><span id="section-id">Карта спринта</span></div>
     <h1 id="sector-title">Сектор<br>Лебедя<span>.</span></h1>
@@ -45,7 +47,7 @@
 </main>
 <footer><div class="legend" aria-label="Цвета ролей"><span class="legend-title">Специализации</span><span><i class="lead"></i>Руководитель</span><span><i class="dev"></i>Разработка</span><span><i class="sec"></i>ИБ</span><span><i class="hr"></i>HR</span></div><span class="demo">Демонстрационный спринт</span></footer>
 <dialog id="guide"><button class="icon close" aria-label="Закрыть">×</button><div class="section-id"><i></i>Навигация</div><h2>Как читать атлас</h2><p>Потяните сферу мышью или пальцем. Названия на карте и список слева ведут к командам.</p><p>У руководителя двойное кольцо. Наведите курсор на сотрудника, чтобы подсветить связь с его начальником. Нажмите на звезду для просмотра профиля.</p><p>Тусклые точки и подписанные звёзды Северного Креста служат ориентирами. Команды и биографии в этом спринте вымышлены.</p><button class="action">К атласу</button></dialog>
-<div id="intro" hidden><div class="flight"></div><img src="assets/mark.svg" alt=""><span>Добро пожаловать на борт</span><strong>Сектор Лебедя</strong><button>Пропустить вступление</button></div>
+<div id="intro" hidden><img src="assets/mark.svg" alt=""><span>Добро пожаловать на борт</span><strong>Сектор Лебедя</strong><button>Пропустить вступление</button></div>
 <noscript><p>Для вращения карты и просмотра профилей включите JavaScript в браузере.</p></noscript>
 </body>
 </html>
