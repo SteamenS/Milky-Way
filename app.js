@@ -1,7 +1,14 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const portraitFiles={bf:"amina",bm:"malik",wf:"vera",wm:"lev",ik:"irina"};
-const map=new SkyMap($("field"),team=>navigate("team/"+team.id),p=>openPerson(p));
+const skyBackground=new Starfield($("starfield"),matchMedia("(prefers-reduced-motion: reduce)"));
+const map=new SkyMap($("field"),team=>navigate("team/"+team.id),p=>openPerson(p),skyBackground);
+new ResizeObserver(()=>skyBackground.resize()).observe($("starfield"));
+window.addEventListener("pointermove",e=>{
+  if(e.pointerType==="mouse"&&skyBackground.width&&skyBackground.height)skyBackground.pointAt(e.clientX,e.clientY);
+});
+document.documentElement.addEventListener("pointerleave",()=>skyBackground.resetPointer());
+skyBackground.reducedMotion.addEventListener("change",()=>skyBackground.resetPointer());
 const guide=$("guide"), views=[$("map-view"),$("crew-view"),$("profile-view")];
 let section="",currentTeam=null,origin="map",disposeBust=null;
 const path=()=>location.hash.slice(1)||"map";
@@ -61,7 +68,10 @@ function render(){
   let [type,id]=path().split("/");const team=teams.find(t=>t.id===id),person=people.find(p=>String(p.id)===id);
   if((type==="team"&&!team)||(type==="person"&&!person)||!["map","crew","team","person"].includes(type))type="map";
   const last=section;section=type;const index=type==="person"?2:type==="crew"?1:0;
-  views.forEach((v,i)=>v.hidden=i!==index);map.active=index===0;$("field").hidden=!map.active; if(disposeBust){disposeBust();disposeBust=null}
+  document.body.classList.toggle("profile-open",index===2);
+  views.forEach((v,i)=>v.hidden=i!==index);map.active=index===0;$("field").hidden=!map.active;
+  if(index!==0)skyBackground.camera(0,0);
+  if(disposeBust){disposeBust();disposeBust=null}
   for(const [i,node] of [$("nav-map"),$("nav-crew")].entries()){
     const active=(type==="crew"||type==="person"&&origin==="crew")?1:0;
     if(i===active)node.setAttribute("aria-current","page");else node.removeAttribute("aria-current");

@@ -65,3 +65,26 @@ body{background:#090d14}
 .portrait .bust-canvas{inset:0;width:100%;height:100%;mask-image:linear-gradient(to bottom,#000 88%,transparent);outline-offset:-3px}
 .bust-controls{inset:auto 0 8px;isolation:isolate;gap:6px;pointer-events:none}.bust-controls button{pointer-events:auto;background:#0a121fce;border:1px solid #a1bad944;box-shadow:0 4px 12px #070d18;backdrop-filter:blur(8px)}
 @media(max-width:730px){.profile-grid{grid-template-columns:minmax(0,1fr);gap:16px}.portrait{height:clamp(340px,100vw,485px);max-width:510px}.edge-label b{font-size:11px}}
+/* The star field spans the viewport, including the gutters of every content layout. */
+#starfield{position:fixed;inset:0;width:100%;height:100%;z-index:-2;pointer-events:none}
+.mission::before{background:radial-gradient(ellipse at 30% 53%,#06101a5e 15%,#050c1630 54%,transparent 73%)}
+header,footer{background:linear-gradient(90deg,#08101968,#10182038 55%,#0b111859);backdrop-filter:none}
+#profile-view{max-width:1760px;background:none}
+#profile-view .panel{position:relative;z-index:2;background:linear-gradient(145deg,#17232cbb,#0b1720ce)}
+#profile-view .profile-title{position:relative;z-index:2;pointer-events:none}
+.profile-title p{color:#bdc9d8}
+.profile-grid{grid-template-columns:minmax(0,1fr) minmax(0,2.38fr) minmax(0,1fr)}
+.portrait{height:clamp(410px,72svh,770px);background:none}
+.portrait .bust-canvas{left:-22%;width:144%;mask-image:linear-gradient(180deg,#000 86%,transparent 100%)}
+.bust-controls{z-index:2;bottom:12px}
+@media (max-width: 1000px){.portrait .bust-canvas{left:-10%;width:120%}}
+@media (max-width: 730px){.profile-grid{grid-template-columns:minmax(0,1fr)}.portrait{max-width:580px;height:clamp(385px,112vw,600px)}.portrait .bust-canvas{left:-5%;width:110%}}
+body{background:radial-gradient(ellipse at 9% 35%,#16273c 0%,transparent 57%),radial-gradient(ellipse at 75% 44%,#111f35 0%,transparent 59%),#080d17;background-attachment:fixed}
+body.profile-open{background:radial-gradient(ellipse at 24% 41%,#281d3a 0%,transparent 52%),radial-gradient(ellipse at 77% 65%,#102d3a 0%,transparent 56%),#080e19;background-attachment:fixed}
+@media (min-width:1001px){
+  #profile-view{position:relative;padding-bottom:24px}
+  #profile-view .profile-title{position:absolute;top:65px;left:5vw;max-width:33%;margin:0}
+  #profile-view .profile-title h1{font-size:clamp(36px,3.8vw,60px)}
+  #profile-view .profile-grid{margin-top:24px}
+  #profile-view .panel{margin-top:clamp(108px,17svh,210px)}
+}

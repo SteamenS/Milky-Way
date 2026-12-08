@@ -5,23 +5,22 @@ const mix=(a,b,t)=>a+(b-a)*t;
 const curve=t=>t*t*t*(t*(t*6-15)+10);
 const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
 const celestial=(lon,lat,r=1)=>[r*Math.sin(lon)*Math.cos(lat),r*Math.sin(lat),r*Math.cos(lon)*Math.cos(lat)];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const normalize=v=>{
+  const length=Math.hypot(...v)||1;
+  return v.map(n=>n/length);
+};
 
 class SkyMap {
-  constructor(field,onTeam,onPerson){
+  constructor(field,onTeam,onPerson,skyBackground){
     this.field=field;this.onTeam=onTeam;this.onPerson=onPerson;
-    this.canvas=field.querySelector("canvas");this.c=this.canvas.getContext("2d",{alpha:false});
+    this.skyBackground=skyBackground;
+    this.canvas=field.querySelector("canvas");this.c=this.canvas.getContext("2d");
     this.labels=field.querySelector("#targets");this.area=document.getElementById("map-window");
     this.reduce=matchMedia("(prefers-reduced-motion: reduce)");
     this.yaw=0;this.pitch=0;this.targetYaw=0;this.targetPitch=0;this.zoom=1;this.desiredZoom=1;
     this.focus=teams.map(()=>0);
     this.active=true;this.entrance=1;this.hot=null;this.hitPoints=[];
-    let seed=41428;
-    const sample=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-    this.stars=Array.from({length:2950},()=>{
-      const position=celestial(sample()*TAU,Math.asin(2*sample()-1),16+10*sample());
-      const brightness=sample();
-      return {position,brightness,size:.23+brightness**5*.86,tint:sample(),glow:sample()>.982};
-    });
     this.anchors=[["Денеб",310.358,45.28],["Садр",305.557,40.26],["Альбирео",292.680,27.96],["Альджанах",311.553,33.97],["Фаварис",296.244,45.13]];
     this.groups=teams.map((team,i)=>{
       const crew=members(team);
@@ -124,27 +123,8 @@ class SkyMap {
       distance:Math.hypot(x,y,z), angle:delta
     };
   }
-  background(){
+  drawAnchors(){
     const c=this.c;
-    const haze=c.createRadialGradient(this.w*.6,this.h*.48,0,this.w*.6,this.h*.48,this.w*.7);
-    haze.addColorStop(0,"#101724");haze.addColorStop(.63,"#090d13");haze.addColorStop(1,"#07090e");
-    c.fillStyle=haze;c.fillRect(0,0,this.w,this.h);
-    for(const star of this.stars){
-      const p=this.project(star.position);
-      if(p.x<-12||p.x>this.w+12||p.y<-12||p.y>this.h+12)continue;
-      const blue=star.tint>.72;
-      if(star.glow&&star.brightness>.50){
-        const radius=4+star.brightness*4;
-        const glow=c.createRadialGradient(p.x,p.y,0,p.x,p.y,radius);
-        glow.addColorStop(0,blue?"#398be2a0":"#a4c9f28c");
-        glow.addColorStop(.23,blue?"#24589356":"#6d8fb94b");glow.addColorStop(1,"#213a5b00");
-        c.fillStyle=glow;c.fillRect(p.x-radius,p.y-radius,radius*2,radius*2);
-      }
-      c.globalAlpha=.13+star.brightness**2*.72;
-      c.fillStyle=blue?"#8cb9f0":star.tint<.09?"#decac2":"#d6e0ea";
-      c.beginPath();c.arc(p.x,p.y,star.size,0,TAU);c.fill();
-    }
-    c.globalAlpha=1;
     const anchors=this.anchors.map(([,ra,dec])=>this.project(celestial(.04+(305-ra)*.037,(dec-38)*.038+.08,14)));
     c.strokeStyle="#c6d6d230";c.lineWidth=.85;c.setLineDash([2,8]);
     for(const i of [0,2,3,4])if(Math.abs(anchors[1].angle-anchors[i].angle)<Math.PI)this.line(anchors[1],anchors[i]);
@@ -154,6 +134,41 @@ class SkyMap {
       this.star(p,i===0?1.9:1.05,"#d4e4f5",false);
       if(i===0&&innerWidth>730){c.font="12px Segoe UI";c.fillStyle="#a9bbd4";c.fillText("Денеб",p.x+9,p.y-7)}
     });
+  }
+  tube(start,end,radius,color,alpha){
+    const c=this.c;
+    const chord=end.map((v,i)=>v-start[i]),radial=normalize(start.map((v,i)=>v+end[i]));
+    const bow=normalize(cross(chord,radial)).map(n=>n*Math.hypot(...chord)*.27);
+    const steps=12,sides=10;
+    const rings=Array.from({length:steps+1},(_,i)=>{
+      const t=i/steps;
+      const center=start.map((v,k)=>v+chord[k]*t+bow[k]*t*(1-t));
+      const tangent=normalize(chord.map((v,k)=>v+bow[k]*(1-2*t)));
+      const normal=normalize(cross(radial,tangent)),binormal=cross(tangent,normal);
+      return Array.from({length:sides},(_,j)=>{
+        const angle=j*TAU/sides;
+        const n=normal.map((v,k)=>v*Math.cos(angle)+binormal[k]*Math.sin(angle));
+        const p=this.project(center.map((v,k)=>v+n[k]*radius));
+        const light=.62+.38*clamp(n[0]*-.45+n[1]*.70+n[2]*.38,-1,1);
+        return {...p,light};
+      });
+    });
+    const rgb=color.slice(1).match(/../g).map(n=>parseInt(n,16));
+    const faces=[];
+    for(let i=0;i<steps;i++)for(let j=0;j<sides;j++){
+      const next=(j+1)%sides;
+      const quad=[rings[i][j],rings[i][next],rings[i+1][next],rings[i+1][j]];
+      if(Math.abs(quad[0].angle-quad[2].angle)>Math.PI)continue;
+      faces.push({quad,distance:quad[0].distance+quad[2].distance,light:(quad[0].light+quad[2].light)/2});
+    }
+    c.globalAlpha=alpha;
+    for(const {quad,light} of faces.sort((a,b)=>b.distance-a.distance)){
+      c.beginPath();c.moveTo(quad[0].x,quad[0].y);
+      for(const point of quad.slice(1))c.lineTo(point.x,point.y);
+      c.closePath();
+      const tones=rgb.map(n=>Math.round(light>.65?mix(n,255,(light-.65)*1.1):n*light/.65));
+      c.fillStyle=c.strokeStyle="rgb("+tones.join(",")+")";c.lineWidth=.48;c.fill();c.stroke();
+    }
   }
   line(a,b){const c=this.c;c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke()}
   star(p,r,color,leader){
@@ -182,13 +197,7 @@ class SkyMap {
     const edge=(a,b,opacity,color)=>{
       const start=points[a],end=points[b];
       if(opacity<.003||Math.abs(start.angle-end.angle)>Math.PI)return;
-      const dx=end.x-start.x,dy=end.y-start.y,cross=Math.min(Math.hypot(dx,dy)*.17,17);
-      const length=Math.hypot(dx,dy)||1;
-      c.lineCap="round";c.lineJoin="round";
-      c.beginPath();c.moveTo(start.x,start.y);
-      c.quadraticCurveTo((start.x+end.x)/2-dy/length*cross,(start.y+end.y)/2+dx/length*cross,end.x,end.y);
-      c.strokeStyle=color;c.globalAlpha=opacity*alpha*.15;c.lineWidth=f>0?7:5;c.stroke();
-      c.globalAlpha=opacity*alpha;c.lineWidth=1.8+f*.65;c.stroke();
+      this.tube(g.points[a],g.points[b],.0078-f*.0018,color,opacity*alpha);
     };
     for(const [a,b] of g.team.edges)edge(a,b,(1-f)*.82,g.team.color);
     for(let i=0;i<points.length;i++){
@@ -251,7 +260,8 @@ class SkyMap {
     this.cameraPitch=this.pitch;
     this.centerX=this.zone.x+this.zone.w*.5;this.centerY=this.zone.y+this.zone.h*.49;
     this.eye=celestial(this.cameraYaw+Math.PI*.52,this.cameraPitch*.55,.105);
-    this.background();this.hitPoints=[];
+    this.skyBackground.camera(this.cameraYaw,this.cameraPitch);
+    this.c.clearRect(0,0,this.w,this.h);this.drawAnchors();this.hitPoints=[];
     for(const node of this.layout())this.group(node);
     if(moving||entering)this.redraw();
   }

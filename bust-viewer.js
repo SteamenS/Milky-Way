@@ -2,12 +2,19 @@
 (() => {
   "use strict";
   const TAU = Math.PI * 2;
-  const source = new URL(".", document.currentScript.src);
+  const source = new URL(document.currentScript.src);
+  function modelAsset(file) {
+    const url = new URL("assets/models/" + file, source);
+    if(url.protocol!=="file:")url.search=source.search;
+    return url;
+  }
   const variants = new Set(["amina", "malik", "vera", "lev", "irina"]);
   const models = new Map();
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const colorBytes = rgb => rgb.map(value => Math.round(clamp(value, 0, 1) * 255));
   const suitColors={amina:[38,66,69],malik:[46,56,71],vera:[52,60,78],lev:[45,61,73],irina:[51,62,70]};
+  const maxPitch = .20;
+  const clearanceStep = .045;
 
   function unpack(encoded, Type) {
     const raw = atob(encoded);
@@ -33,6 +40,8 @@
         normals: Float32Array.from(unpack(part.normals, Int8Array), value => value / 127),
         indices: unpack(part.indices, part.indexBytes === 4 ? Uint32Array : Uint16Array),
         gloss: part.gloss ?? .25,
+        eyes: part.name === "Eyes",
+        hair: part.name === "Hair",
         skin: /skin|derm|face|neck|ear|nose|lip|eyelid/i.test(part.name || "") ? 1 : 0
       };
     });
@@ -43,14 +52,14 @@
         mesh.positions[i] = (mesh.positions[i] - center[i % 3]) * scale;
       }
     }
-    return meshes;
+    return {meshes,orbits:makeOrbits(meshes),surfaceMap:Boolean(model.surfaceMap)};
   }
 
   function loadModel(id) {
     if (models.has(id)) return models.get(id);
     const pending = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = new URL("assets/models/" + id + ".js", source);
+      script.src = modelAsset(id+".js");
       script.onload = () => {
         try {
           resolve(prepare(window.CYGNUS_MODELS[id]));
@@ -66,9 +75,7 @@
     return pending;
   }
 
-  // Both probes are built as miniature spacecraft with a faceted hull, paired solar
-  // arrays, a thermal radiator, sensor optics and a communications mast.
-  function spacecraft() {
+  function spacecraft(warm) {
     const pos = [], norm = [], col = [], ind = [];
     function triangle(a, b, c, color) {
       const u = b.map((v, i) => v - a[i]), v = c.map((w, i) => w - a[i]);
@@ -85,30 +92,101 @@
         triangle(corners[a],corners[b],corners[c],color); triangle(corners[a],corners[c],corners[d],color);
       }
     }
-    const gold = [190,148,82], alloy = [159,181,187], glass = [55,105,143];
-    box(0,0,0,.088,.071,.072,gold); box(0,.01,.04,.055,.034,.014,alloy);
-    box(0,.011,.05,.024,.021,.01,[87,196,219]);
-    box(0,0,0,.30,.012,.014,alloy);
-    for (const side of [-1,1]) {
-      box(side*.122,.006,0,.102,.069,.009,alloy);
-      for(let x=0;x<3;x++)for(let y=0;y<2;y++) {
-        box(side*(.091+x*.031),-.01+y*.03,.007,.027,.025,.004,glass);
+    function cylinder(x,y,z,radius,depth,color,upper=radius,count=14) {
+      for (let i=0;i<count;i++) {
+        const a=i*TAU/count,b=(i+1)*TAU/count;
+        const point=(t,r,d)=>[x+r*Math.cos(t),y+r*Math.sin(t),z+d];
+        const u=point(a,radius,-depth/2),v=point(b,radius,-depth/2);
+        const w=point(b,upper,depth/2),q=point(a,upper,depth/2);
+        triangle(u,v,w,color);triangle(u,w,q,color);
+        triangle([x,y,z-depth/2],v,u,color);triangle([x,y,z+depth/2],q,w,color);
       }
     }
-    box(.011,.06,0,.008,.062,.007,alloy); box(.011,.09,0,.024,.009,.014,gold);
-    return {positions:new Float32Array(pos),normals:new Float32Array(norm),colors:new Uint8Array(col),
-      indices:new Uint16Array(ind),gloss:.8,skin:0};
+    const accent=warm?[181,125,66]:[80,132,147], alloy=[155,163,169], frame=[49,64,78], black=[20,26,34];
+    cylinder(0,0,0,.046,.078,alloy,.041,8);
+    cylinder(0,0,-.045,.038,.020,frame,.047);
+    cylinder(0,0,-.062,.026,.021,accent,.031);
+    cylinder(0,0,-.075,.022,.008,black);
+    cylinder(0,0,.047,.044,.027,accent,.028);
+    cylinder(0,0,.065,.028,.009,black);
+    cylinder(0,0,.071,.018,.007,[44,109,137],.013);
+    if(warm){
+      for(const x of [-.031,.031]){
+        cylinder(x,.008,.055,.009,.017,alloy);
+        cylinder(x,.008,.064,.005,.006,black);
+      }
+    }else{
+      cylinder(0,0,.052,.035,.008,alloy);
+    }
+    box(0,-.009,0,.244,.009,.014,frame);
+    box(-.027,-.039,-.005,.014,.026,.057,accent);
+    box(.027,-.039,-.005,.014,.026,.057,accent);
+    for (const side of [-1,1]) {
+      box(side*.114,0,0,.086,.057,.007,frame);
+      box(side*.114,0,.003,.081,.052,.004,alloy);
+      for (let col=0;col<4;col++) for (let row=0;row<3;row++) {
+        const x=side*(.082+col*.0205), y=-.016+row*.016;
+        const tone=(col+row)%3*6;
+        box(x,y,.007,.0185,.014,.003,[27+tone,56+tone,92+tone]);
+        box(x,y,.009,.018,.001,.001,[83,123,150]);
+      }
+      cylinder(side*.066,0,.008,.010,.009,accent);
+      box(side*.114,0,-.005,.074,.042,.005,black);
+    }
+    box(.010,.060,-.010,.004,.046,.004,alloy);
+    cylinder(.010,.082,-.010,.015,.010,alloy,.025,20);
+    cylinder(.010,.082,-.003,.022,.004,frame,.022,20);
+    cylinder(.010,.082,.003,.006,.011,accent);
+    cylinder(-.022,-.011,.059,.006,.014,[237,125,124]);
+    cylinder(.022,-.011,.059,.006,.014,[126,238,216]);
+    return {positions:Float32Array.from(pos,v=>v*.78),normals:new Float32Array(norm),colors:new Uint8Array(col),
+      indices:new Uint16Array(ind),gloss:.66,skin:0};
   }
 
-  const paths=[
-    {roll:.67, radius:.75, inclination:.51, speed:.00039, phase:.3, color:[158,208,239]},
-    {roll:-.70, radius:.81, inclination:.47, speed:-.00032, phase:2.9, color:[222,184,147]}
-  ];
   function orbitPoint(path,angle) {
-    const u=path.radius*Math.cos(angle),v=Math.sin(angle);
-    const short=path.inclination*path.radius*v;
-    const a=Math.cos(path.roll),b=Math.sin(path.roll);
-    return [u*a-short*b,.32+u*b+short*a,.83*v];
+    const u=Math.cos(angle),v=Math.sin(angle),clearance=path.clearance??1;
+    return [path.radius*u*clearance,path.height+path.tilt*u+path.inclination*v,path.depth*v*clearance];
+  }
+
+  // The envelope covers each triangle at every allowed yaw and pitch. The probe
+  // is treated as a sphere so its wings and antenna clear the model in any attitude.
+  function makeOrbits(meshes) {
+    const limit=2.2;
+    const envelope=new Float32Array(Math.ceil(limit*2/clearanceStep)+1);
+    const sin=Math.sin(maxPitch),cos=Math.cos(maxPitch);
+    for (const mesh of meshes) {
+      for (let i=0;i<mesh.indices.length;i+=3) {
+        let min=Infinity,max=-Infinity,radius=0;
+        for(let j=0;j<3;j++){
+          const offset=mesh.indices[i+j]*3;
+          const [x,y,z]=mesh.positions.subarray(offset,offset+3);
+          const r=Math.hypot(x,z), vertical=Math.abs(y)*(1-cos)+r*sin;
+          min=Math.min(min,y-vertical);max=Math.max(max,y+vertical);
+          radius=Math.max(radius,r+Math.abs(y)*sin);
+        }
+        for(let b=Math.max(0,Math.floor((min+limit)/clearanceStep));b<=Math.min(envelope.length-1,Math.floor((max+limit)/clearanceStep));b++){
+          envelope[b]=Math.max(envelope[b],radius);
+        }
+      }
+    }
+    return orbitPaths.map((settings,i)=>{
+      const mesh=probes[i], path={...settings};
+      let probeRadius=0;
+      for(let j=0;j<mesh.positions.length;j+=3)probeRadius=Math.max(probeRadius,Math.hypot(...mesh.positions.subarray(j,j+3)));
+      const margin=probeRadius+.047;
+      const samples=480;
+      let scale=1;
+      for(let j=0;j<samples;j++){
+        const [x,y,z]=orbitPoint(path,j*TAU/samples);
+        let radius=0;
+        for(let b=Math.max(0,Math.floor((y+limit-margin)/clearanceStep));b<=Math.min(envelope.length-1,Math.floor((y+limit+margin)/clearanceStep));b++){
+          radius=Math.max(radius,envelope[b]);
+        }
+        scale=Math.max(scale,(radius+margin)/Math.hypot(x,z));
+      }
+      path.clearance=scale;
+      return {path,track:orbitTrack(path),mesh};
+    });
   }
   function orbitTrack(path) {
     const pos=[],n=[],c=[],indices=[];
@@ -121,7 +199,7 @@
       if(i) {const j=2*i; indices.push(j-2,j-1,j,j,j-1,j+1);}
     }
     return {positions:new Float32Array(pos),normals:new Float32Array(n),colors:new Uint8Array(c),
-      indices:new Uint16Array(indices),gloss:0,skin:0,alpha:.40};
+      indices:new Uint16Array(indices),gloss:0,skin:0,alpha:.49};
   }
 
   // Rotation matrix in column-major order, shared by the GPU and CPU renderers.
@@ -130,16 +208,59 @@
     return [u*c-v*b*s, v*c+u*b*s, -a*s, -v*a,u*a,b, u*s+v*b*c,v*s-u*b*c,a*c];
   }
   const still = rotation(0,0), zero=[0,0,0];
-  const probeMesh=spacecraft(),tracks=paths.map(orbitTrack);
-  function poses(meshes, view) {
+  const orbitPaths=[
+    {roll:.62, radius:.83,tilt:.26,inclination:.20,height:.45,depth:1.09,speed:.00032,phase:-.37,color:[151,222,239]},
+    {roll:-.66,radius:.88,tilt:-.26,inclination:.19,height:.47,depth:1.15,speed:-.00027,phase:Math.PI+.36,color:[242,160,197]}
+  ];
+  const probes=[spacecraft(false),spacecraft(true)];
+  function poses(model, view) {
     const pose=rotation(view.yaw,view.pitch);
-    const objects=meshes.map(mesh=>({mesh,rot:pose,at:zero}));
-    for(const [i,path] of paths.entries()){
+    const objects=model.meshes.map(mesh=>({mesh,rot:pose,at:zero}));
+    for(const {path,mesh} of model.orbits){
       const angle=path.phase+view.time*path.speed;
-      objects.push({mesh:tracks[i],rot:still,at:zero});
-      objects.push({mesh:probeMesh,rot:rotation(angle*.82,.23,path.roll),at:orbitPoint(path,angle)});
+      const bank=path.roll+.23*Math.sin(angle);
+      objects.push({mesh,rot:rotation(angle*.81,.18,bank),at:orbitPoint(path,angle)});
     }
+    for(const {track} of model.orbits)objects.push({mesh:track,rot:still,at:zero});
     return objects;
+  }
+
+  function refineSurface(mesh) {
+    const weights=[[1,0,0],[0,1,0],[0,0,1],[.5,.5,0],[0,.5,.5],[.5,0,.5]];
+    const count=mesh.indices.length/3,vertexCount=count*weights.length;
+    const positions=new Float32Array(vertexCount*3),normals=new Float32Array(positions.length);
+    const colors=new Uint8Array(positions.length),photoUV=new Uint16Array(positions.length);
+    const indices=vertexCount>65535?new Uint32Array(count*12):new Uint16Array(count*12);
+    for(let i=0;i<count;i++){
+      const source=Array.from(mesh.indices.subarray(i*3,i*3+3),index=>index*3);
+      for(const [j,w] of weights.entries()){
+        const out=(i*weights.length+j)*3;
+        const at=[0,0,0],n=[0,0,0],rgb=[0,0,0],uv=[0,0,0];
+        for(let corner=0;corner<3;corner++)for(let axis=0;axis<3;axis++){
+          const from=source[corner]+axis;
+          at[axis]+=w[corner]*mesh.positions[from];n[axis]+=w[corner]*mesh.normals[from];
+          rgb[axis]+=w[corner]*mesh.colors[from];uv[axis]+=w[corner]*mesh.photoUV[from];
+        }
+        // Project edge midpoints against both endpoint tangent planes.
+        // Matching endpoint normals keep the smoothed triangles joined across UV seams.
+        const offset=[0,0,0];
+        for(let corner=0;corner<3;corner++){
+          const k=source[corner];
+          let distance=0;
+          for(let axis=0;axis<3;axis++)distance+=(at[axis]-mesh.positions[k+axis])*mesh.normals[k+axis];
+          for(let axis=0;axis<3;axis++)offset[axis]+=w[corner]*distance*mesh.normals[k+axis];
+        }
+        positions.set(at.map((v,axis)=>v-.84*offset[axis]),out);
+        normals.set(n,out);colors.set(rgb,out);photoUV.set(uv,out);
+      }
+      indices.set([0,3,5,3,1,4,5,4,2,3,4,5].map(j=>i*weights.length+j),i*12);
+    }
+    return {...mesh,positions,normals,colors,photoUV,indices,vertexAlpha:null};
+  }
+
+  function framing(w,h) {
+    const fit=Math.min(h*.685,w*.45);
+    return {fit,centerY:Math.min(h*.72,h*.35+fit*.53)};
   }
 
   const vertexSource = `
@@ -147,13 +268,13 @@
     attribute float vertexAlpha;
     uniform mat3 rotation;
     uniform vec3 translate;
-    uniform vec2 projection;
+    uniform vec3 projection;
     varying vec3 vNormal, vColor, vLocal, vWorld, vPhoto;
     varying float vAlpha;
     void main() {
       vec3 p = rotation*position + translate;
-      float eye = 4.8-p.z;
-      gl_Position=vec4(p.x*projection.x*4.8,(p.y*projection.y*4.8)-.25*eye,-p.z*.2,eye);
+      float eye = 6.2-p.z;
+      gl_Position=vec4(p.x*projection.x*6.2,(p.y*projection.y*6.2)+projection.z*eye,-p.z*.2,eye);
       vNormal=rotation*normal; vColor=color; vLocal=position; vWorld=p;vPhoto=photoUV;
       vAlpha=vertexAlpha;
     }`;
@@ -162,36 +283,101 @@
     varying vec3 vNormal, vColor, vLocal, vWorld, vPhoto;
     varying float vAlpha;
     uniform sampler2D portrait;
-    uniform float hasPhoto, cutout;
+    uniform float hasPhoto, cutout, textured;
     uniform vec3 fabric;
-    uniform float gloss, skin, opacity;
+    uniform float gloss, skin, opacity, eyes, hair;
+    #ifdef SURFACE_MAP
+    uniform sampler2D detailMap;
+    uniform float hasDetail;
+    vec3 surfaceNormal(vec3 fallbackNormal,vec2 slopes) {
+      vec3 dx=dFdx(vWorld),dy=dFdy(vWorld);
+      vec2 uvX=dFdx(vPhoto.xy),uvY=dFdy(vPhoto.xy);
+      float determinant=uvX.x*uvY.y-uvX.y*uvY.x;
+      if(abs(determinant)<1.e-9)return fallbackNormal;
+      float handedness=sign(determinant);
+      vec3 tangent=(dx*uvY.y-dy*uvX.y)*handedness;
+      tangent-=fallbackNormal*dot(fallbackNormal,tangent);
+      vec3 bitangent=cross(fallbackNormal,tangent)*handedness;
+      return normalize(fallbackNormal+slopes.x*normalize(tangent)+slopes.y*normalize(bitangent));
+    }
+    #endif
+    float grain(vec3 p){
+      p=fract(p*vec3(.1031,.1030,.0973));
+      p+=dot(p,p.yzx+33.33);
+      return fract((p.x+p.y)*p.z);
+    }
+    vec3 uniformFabric(){
+      float angle=atan(vLocal.x,abs(vLocal.z)+.018);
+      float collar=.486-vPhoto.z;
+      float trim=1.-smoothstep(.002,.006,abs(collar-.023));
+      float seam=abs(abs(vLocal.x)-(.20-.61*vLocal.y+.025*vLocal.z));
+      float seamShadow=1.-smoothstep(.007,.017,seam);
+      float stitches=(1.-smoothstep(.0015,.004,abs(seam-.018)))*smoothstep(.30,.72,sin(328.*vLocal.y+10.*angle));
+      float front= smoothstep(.05,.20,vLocal.z);
+      float zipper=(1.-smoothstep(.009,.014,abs(vLocal.x)))*front*smoothstep(.04,.053,collar);
+      float weave=sin(191.*angle+287.*vLocal.y)*sin(212.*angle-269.*vLocal.y);
+      vec3 cloth=fabric*(.85+.06*weave+.17*step(-.012,abs(vLocal.x)-(.20-.61*vLocal.y)));
+      cloth=mix(cloth,fabric*.69,1.-smoothstep(.016,.043,collar));
+      cloth*=1.-.24*seamShadow;
+      cloth=mix(cloth,vec3(.24,.33,.36),stitches*.64);
+      cloth=mix(cloth,vec3(.63,.48,.29),trim*.77);
+      return mix(cloth,vec3(.21,.26,.29)*(1.+.23*step(.22,cos(vLocal.y*328.))),zipper*.75);
+    }
+    vec3 studioLight(vec3 n,vec3 eye,vec3 direction,vec3 tint,vec3 base,float softness,float shine){
+      float diffuse=max(0.,(dot(n,direction)+softness)/(1.+softness));
+      vec3 halfVector=normalize(direction+eye);
+      float alignment=max(0.,dot(n,halfVector));
+      float fresnel=.052+.13*pow(1.-max(0.,dot(n,eye)),4.);
+      float specular=pow(alignment,mix(27.,88.,shine))+.18*pow(alignment,13.);
+      return tint*(base*diffuse+specular*fresnel*(.50+shine*1.6));
+    }
     void main() {
-      vec3 n=normalize(vNormal), eye=normalize(vec3(0.,0.,4.8)-vWorld);
-      vec3 key=normalize(vec3(-.66,.78,1.10)), fill=normalize(vec3(.82,.15,.62));
-      float front=max(dot(n,key),0.), side=max(dot(n,fill),0.);
-      float rim=pow(1.-clamp(dot(n,eye),0.,1.),2.)*max(dot(n,normalize(vec3(.8,.6,-.6))),0.);
+      vec3 n=normalize(vNormal), eye=normalize(vec3(0.,0.,6.2)-vWorld);
+      vec3 white=normalize(vec3(-.38,.67,1.1));
+      vec3 rose=normalize(vec3(-1.,.04,-.05));
+      vec3 teal=normalize(vec3(.78,-.60,-.48));
       vec4 texel=texture2D(portrait,vPhoto.xy);
       if(cutout>.5&&mix(vAlpha,texel.a,hasPhoto)<.42)discard;
-      float weight=smoothstep(.486,.511,vPhoto.z);
-      vec3 suit=fabric*(.94+.08*sin(vLocal.x*188.+vLocal.y*81.)*sin(vLocal.z*120.));
-      vec3 mapped=mix(texel.rgb,mix(suit,texel.rgb,weight),skin);
-      vec3 surface=mix(vColor,mapped,hasPhoto*texel.a);
-      vec3 base=pow(surface,vec3(2.2));
-      vec3 diffuse=vec3(.37,.40,.48)+front*vec3(1.09,.97,.84)+side*vec3(.27,.34,.45);
-      float spec=pow(max(dot(n,normalize(key+eye)),0.),mix(24.,94.,gloss));
-      float pores=fract(sin(dot(floor(vLocal*610.),vec3(12.91,67.17,25.13)))*46103.53);
-      vec3 light=base*diffuse*(1.+skin*(pores-.5)*.075);
-      light+=spec*(.010+gloss*.068)*vec3(1.,.90,.79)+rim*vec3(.11,.18,.23)*(1.-cutout*.76);
-      light+=base*skin*vec3(.030,.009,.004)*max(0.,dot(-n,key));
-      gl_FragColor=vec4(pow(clamp(light,0.,1.),vec3(1./2.2)),opacity);
+      float crop=mix(1.,smoothstep(-.62,-.43,vLocal.y),textured);
+      if(crop<.006)discard;
+      float weight=smoothstep(.482,.512,vPhoto.z);
+      vec3 mapped=mix(texel.rgb,mix(uniformFabric(),texel.rgb,weight),skin);
+      vec3 surface=mix(vColor,mapped,hasPhoto*textured*texel.a);
+      float bare=skin*weight;
+      float amber=smoothstep(.08,.27,surface.r-surface.b);
+      surface*=1.-eyes*(.14+amber*.58);
+      surface*=1.-hair*(.07+.15*smoothstep(.14,.41,dot(surface,vec3(.21,.72,.07))));
+      float pores=grain(floor(vLocal*460.));
+      float variation=grain(floor(vLocal*96.));
+      vec3 base=pow(surface,vec3(2.2))*(1.+bare*(pores-.5)*.045);
+      float shine=mix(gloss,.50+variation*.08,bare);
+      #ifdef SURFACE_MAP
+      vec3 detail=texture2D(detailMap,vPhoto.xy).rgb;
+      float detailed=hasDetail*textured*mix(1.-eyes,weight,skin);
+      n=surfaceNormal(n,(detail.rg*2.-1.)*detailed*mix(.16,.29,bare));
+      shine=mix(shine,mix(.77,.15,detail.b),detailed);
+      #endif
+      shine*=1.-hair*.34;
+      vec3 light=base*vec3(.22,.24,.31);
+      light+=studioLight(n,eye,white,vec3(.95,.97,.99),base,.34,shine);
+      light+=studioLight(n,eye,rose,vec3(.52,.14,.29),base,.09,shine);
+      light+=studioLight(n,eye,teal,vec3(.08,.47,.47),base,.04,shine);
+      float contour=pow(1.-clamp(dot(n,eye),0.,1.),2.3);
+      light+=contour*(pow(max(dot(n,teal),0.),1.8)*vec3(.026,.23,.22)+pow(max(dot(n,rose),0.),3.)*vec3(.10,.019,.054))*(1.-cutout*.72);
+      light+=base*bare*vec3(.10,.024,.015)*pow(max(0.,dot(n,-white)),1.6);
+      if(opacity<.9)light+=base*.64;
+      vec3 display=light/(1.+.26*light);
+      gl_FragColor=vec4(pow(clamp(display,0.,1.),vec3(1./2.2)),opacity*crop);
     }`;
 
   function gpu(canvas,fabric) {
     const gl=canvas.getContext("webgl",{alpha:true,antialias:true,premultipliedAlpha:false,powerPreference:"low-power"});
     if(!gl) return null;
     const wide=gl.getExtension("OES_element_index_uint");
+    const surfaceMaps=gl.getExtension("OES_standard_derivatives");
+    const fragment=surfaceMaps?"#extension GL_OES_standard_derivatives : enable\n#define SURFACE_MAP\n"+fragmentSource:fragmentSource;
     const program=gl.createProgram();
-    for(const [kind,text] of [[gl.VERTEX_SHADER,vertexSource],[gl.FRAGMENT_SHADER,fragmentSource]]) {
+    for(const [kind,text] of [[gl.VERTEX_SHADER,vertexSource],[gl.FRAGMENT_SHADER,fragment]]) {
       const shader=gl.createShader(kind);gl.shaderSource(shader,text);gl.compileShader(shader);
       if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
       gl.attachShader(program,shader);gl.deleteShader(shader);
@@ -200,13 +386,14 @@
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const uniforms={},attrib={};
-    for(const k of ["rotation","translate","projection","gloss","skin","opacity","hasPhoto","cutout"])uniforms[k]=gl.getUniformLocation(program,k);
+    for(const k of ["rotation","translate","projection","gloss","skin","opacity","hasPhoto","cutout","textured","eyes","hair","hasDetail"])uniforms[k]=gl.getUniformLocation(program,k);
     gl.uniform3fv(gl.getUniformLocation(program,"fabric"),fabric.map(c=>c/255));
     for(const k of ["position","normal","color","photoUV","vertexAlpha"]) {
       attrib[k]=gl.getAttribLocation(program,k);gl.enableVertexAttribArray(attrib[k]);
     }
     const buffers=new Map();
-    function upload(mesh){
+    function upload(original){
+      const mesh=original.skin&&original.photoUV?refineSurface(original):original;
       const result={};
       const expanded=mesh.indices instanceof Uint32Array && !wide;
       for(const [name,field] of [["position","positions"],["normal","normals"],["color","colors"],["photoUV","photoUV"],["vertexAlpha","vertexAlpha"]]) {
@@ -223,23 +410,45 @@
         result.indices=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,result.indices);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices,gl.STATIC_DRAW);
       }
-      buffers.set(mesh,result);return result;
+      const packet={buffers:result,count:mesh.indices.length,wideIndex:mesh.indices instanceof Uint32Array};
+      buffers.set(original,packet);return packet;
     }
-    const texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
-    for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);
-    for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);
+    const anisotropy=gl.getExtension("EXT_texture_filter_anisotropic");
+    function textureSlot(unit,sampler,pixel){
+      const texture=gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.uniform1i(gl.getUniformLocation(program,sampler),unit);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(pixel));
+      for(const param of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);
+      for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);
+      return {texture,unit};
+    }
+    const portrait=textureSlot(0,"portrait",[0,0,0,0]);
+    const detail=surfaceMaps?textureSlot(1,"detailMap",[128,128,128,255]):null;
+    function uploadTexture(image,slot,flag){
+      gl.activeTexture(gl.TEXTURE0+slot.unit);gl.bindTexture(gl.TEXTURE_2D,slot.texture);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      const powerOfTwo=size=>(size&(size-1))===0;
+      if(powerOfTwo(image.width)&&powerOfTwo(image.height)){
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      }
+      if(anisotropy)gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      gl.uniform1f(uniforms[flag],1);
+    }
     gl.clearColor(0,0,0,0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     return {
       mode:"webgl",
-      setPhoto(image){gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.uniform1f(uniforms.hasPhoto,1)},
+      setPhoto:image=>uploadTexture(image,portrait,"hasPhoto"),
+      setDetail:detail?image=>uploadTexture(image,detail,"hasDetail"):null,
       draw(objects,w,h) {
         gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-        const fit=Math.min(h*.596,w*.51);
-        gl.uniform2f(uniforms.projection,2*fit/w,2*fit/h);
+        const {fit,centerY}=framing(w,h);
+        gl.uniform3f(uniforms.projection,2*fit/w,2*fit/h,1-2*centerY/h);
         for(const {mesh,rot,at} of objects) {
-          const data=buffers.get(mesh)||upload(mesh);
+          const packet=buffers.get(mesh)||upload(mesh),data=packet.buffers;
           for(const name of ["position","normal","color","photoUV","vertexAlpha"]) {
             gl.bindBuffer(gl.ARRAY_BUFFER,data[name]);
             const type=name==="color"||name==="vertexAlpha"?gl.UNSIGNED_BYTE:name==="photoUV"?gl.UNSIGNED_SHORT:gl.FLOAT;
@@ -248,25 +457,32 @@
           gl.uniformMatrix3fv(uniforms.rotation,false,rot);gl.uniform3fv(uniforms.translate,at);
           gl.uniform1f(uniforms.gloss,mesh.gloss);gl.uniform1f(uniforms.skin,mesh.skin);gl.uniform1f(uniforms.opacity,mesh.alpha??1);
           gl.uniform1f(uniforms.cutout,mesh.cutout?1:0);
-          if(data.indices){gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,data.indices);gl.drawElements(gl.TRIANGLES,mesh.indices.length,mesh.indices instanceof Uint32Array?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT,0);}
-          else gl.drawArrays(gl.TRIANGLES,0,mesh.indices.length);
+          gl.uniform1f(uniforms.textured,mesh.photoUV?1:0);
+          gl.uniform1f(uniforms.eyes,mesh.eyes?1:0);
+          gl.uniform1f(uniforms.hair,mesh.hair?1:0);
+          gl.depthMask(mesh.alpha==null);
+          if(data.indices){gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,data.indices);gl.drawElements(gl.TRIANGLES,packet.count,packet.wideIndex?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT,0);}
+          else gl.drawArrays(gl.TRIANGLES,0,packet.count);
         }
+        gl.depthMask(true);
       },
       dispose() {
-        for(const group of buffers.values())for(const buffer of Object.values(group))gl.deleteBuffer(buffer);
-        gl.deleteTexture(texture);gl.deleteProgram(program);gl.getExtension("WEBGL_lose_context")?.loseContext();
+        for(const packet of buffers.values())for(const buffer of Object.values(packet.buffers))gl.deleteBuffer(buffer);
+        gl.deleteTexture(portrait.texture);
+        if(detail)gl.deleteTexture(detail.texture);
+        gl.deleteProgram(program);gl.getExtension("WEBGL_lose_context")?.loseContext();
       }
     };
   }
   function software(canvas) {
     const ctx=canvas.getContext('2d');
     return { mode:'canvas', draw(objects,w,h){
-      ctx.clearRect(0,0,w,h);const fit=Math.min(h*.596,w*.51),tris=[];
+      ctx.clearRect(0,0,w,h);const {fit,centerY}=framing(w,h),tris=[];
       for(const {mesh,rot,at} of objects){
         const pos=mesh.positions,n=mesh.normals,col=mesh.colors,indices=mesh.indices,verts=new Float32Array(pos.length),brightness=new Float32Array(pos.length/3);
         for(let i=0;i<pos.length;i+=3){
           const x=pos[i],y=pos[i+1],z=pos[i+2];const rx=rot[0]*x+rot[3]*y+rot[6]*z+at[0],ry=rot[1]*x+rot[4]*y+rot[7]*z+at[1],rz=rot[2]*x+rot[5]*y+rot[8]*z+at[2];
-          const p=4.8/(4.8-rz);verts[i]=w/2+rx*p*fit;verts[i+1]=h*.625-ry*p*fit;verts[i+2]=rz;
+          const p=6.2/(6.2-rz);verts[i]=w/2+rx*p*fit;verts[i+1]=centerY-ry*p*fit;verts[i+2]=rz;
           const nx=rot[0]*n[i]+rot[3]*n[i+1]+rot[6]*n[i+2],ny=rot[1]*n[i]+rot[4]*n[i+1]+rot[7]*n[i+2],nz=rot[2]*n[i]+rot[5]*n[i+1]+rot[8]*n[i+2];
           brightness[i/3]=.68+.46*Math.max(0,-nx*.46+ny*.49+nz*.74);
         }
@@ -275,7 +491,9 @@
           if(!mesh.cutout&&(verts[b]-verts[a])*(verts[c+1]-verts[a+1])-(verts[b+1]-verts[a+1])*(verts[c]-verts[a])>0)continue;
           const light=(brightness[a/3]+brightness[b/3]+brightness[c/3])/9;
           const color=[0,1,2].map(k=>Math.min(255,Math.round((col[a+k]+col[b+k]+col[c+k])*light)));
-          tris.push({z:verts[a+2]+verts[b+2]+verts[c+2],verts,a,b,c,fill:'rgba('+color.join(',')+','+(mesh.alpha??1)+')'});
+          const lowEdge=mesh.photoUV?clamp(((pos[a+1]+pos[b+1]+pos[c+1])/3+.62)/.19,0,1):1;
+          if(lowEdge===0)continue;
+          tris.push({z:verts[a+2]+verts[b+2]+verts[c+2],verts,a,b,c,fill:'rgba('+color.join(',')+','+(mesh.alpha??1)*lowEdge+')'});
         }
       }
       tris.sort((a,b)=>a.z-b.z);for(const t of tris){const v=t.verts;ctx.fillStyle=t.fill;ctx.beginPath();ctx.moveTo(v[t.a],v[t.a+1]);ctx.lineTo(v[t.b],v[t.b+1]);ctx.lineTo(v[t.c],v[t.c+1]);ctx.closePath();ctx.fill()}
@@ -305,17 +523,26 @@
       if(!reduced.matches&&!document.hidden)queue();
     };
     const queue=()=>{if(!dead&&!frame)frame=requestAnimationFrame(render)};
-    if(renderer.setPhoto&&location.protocol!=="file:"){
-      const photo=new Image();photo.onload=()=>{if(!dead){renderer.setPhoto(photo);canvas.dataset.texture="ready";queue()}};photo.src=new URL("assets/models/"+id+".webp",source);
+    function loadTexture(suffix,apply,status){
+      if(!apply||location.protocol==="file:")return;
+      const image=new Image();
+      image.onload=()=>{if(!dead){apply(image);canvas.dataset[status]="ready";queue()}};
+      image.src=modelAsset(id+suffix);
     }
-    const shift=(x,y)=>{target.yaw+=x;target.pitch=clamp(target.pitch+y,.065,.26);queue()};
+    loadTexture(".webp",renderer.setPhoto,"texture");
+    const shift=(x,y)=>{target.yaw+=x;target.pitch=clamp(target.pitch+y,.065,maxPitch);queue()};
     for(const [label,symbol,action] of [['Повернуть влево','‹',()=>shift(-Math.PI/8,0)],['Исходный ракурс','◎',()=>{target.yaw=home.yaw+Math.round((target.yaw-home.yaw)/TAU)*TAU;target.pitch=home.pitch;queue()}],['Повернуть вправо','›',()=>shift(Math.PI/8,0)]]){const b=document.createElement('button');b.type='button';b.textContent=symbol;b.title=label;b.setAttribute('aria-label',label);b.onclick=action;bar.append(b)}
     canvas.onpointerdown=e=>{if(e.button!==0)return;drag=[e.pointerId,e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};
     canvas.onpointermove=e=>{if(drag?.[0]!==e.pointerId)return;shift((e.clientX-drag[1])*.012,(e.clientY-drag[2])*.007);drag=[e.pointerId,e.clientX,e.clientY]};
     canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
     canvas.onkeydown=e=>{const deltas={ArrowLeft:[-.16,0],ArrowRight:[.16,0],ArrowUp:[0,.12],ArrowDown:[0,-.12]};if(deltas[e.key]){e.preventDefault();shift(...deltas[e.key])}};
     const ro=new ResizeObserver(queue);ro.observe(element);reduced.addEventListener('change',queue);document.addEventListener('visibilitychange',queue);
-    loadModel(id).then(m=>{if(!dead){mesh=m;status.hidden=true;canvas.dataset.ready='true';queue()}}).catch(()=>{if(!dead)status.textContent='Не удалось открыть модель. Обновите страницу.'});
+    loadModel(id).then(model=>{
+      if(dead)return;
+      mesh=model;
+      if(model.surfaceMap)loadTexture("-detail.webp",renderer.setDetail,"surface");
+      status.hidden=true;canvas.dataset.ready="true";queue();
+    }).catch(()=>{if(!dead)status.textContent='Не удалось открыть модель. Обновите страницу.'});
     return ()=>{dead=true;cancelAnimationFrame(frame);ro.disconnect();reduced.removeEventListener('change',queue);document.removeEventListener('visibilitychange',queue);renderer.dispose()};
   };
 })();
