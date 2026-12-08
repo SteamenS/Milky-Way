@@ -159,7 +159,7 @@
         let min=Infinity,max=-Infinity,radius=0;
         for(let j=0;j<3;j++){
           const offset=mesh.indices[i+j]*3;
-          const [x,y,z]=mesh.positions.subarray(offset,offset+3);
+          const x=mesh.positions[offset],y=mesh.positions[offset+1],z=mesh.positions[offset+2];
           const r=Math.hypot(x,z), vertical=Math.abs(y)*(1-cos)+r*sin;
           min=Math.min(min,y-vertical);max=Math.max(max,y+vertical);
           radius=Math.max(radius,r+Math.abs(y)*sin);
@@ -209,8 +209,8 @@
   }
   const still = rotation(0,0), zero=[0,0,0];
   const orbitPaths=[
-    {roll:.62, radius:.83,tilt:.26,inclination:.20,height:.45,depth:1.09,speed:.00032,phase:-.37,color:[151,222,239]},
-    {roll:-.66,radius:.88,tilt:-.26,inclination:.19,height:.47,depth:1.15,speed:-.00027,phase:Math.PI+.36,color:[242,160,197]}
+    {roll:.62, radius:.83,tilt:.34,inclination:.14,height:.02,depth:1.09,speed:.00032,phase:-.37,color:[151,222,239]},
+    {roll:-.66,radius:.88,tilt:-.34,inclination:.13,height:.02,depth:1.15,speed:-.00027,phase:Math.PI+.36,color:[242,160,197]}
   ];
   const probes=[spacecraft(false),spacecraft(true)];
   function poses(model, view) {
@@ -354,7 +354,9 @@
       #ifdef SURFACE_MAP
       vec3 detail=texture2D(detailMap,vPhoto.xy).rgb;
       float detailed=hasDetail*textured*mix(1.-eyes,weight,skin);
-      n=surfaceNormal(n,(detail.rg*2.-1.)*detailed*mix(.16,.29,bare));
+      vec2 normalXY=detail.rg*2.-1.;
+      float normalZ=sqrt(max(.12,1.-dot(normalXY,normalXY)));
+      n=surfaceNormal(n,normalXY/normalZ*detailed*mix(.65,.48,bare));
       shine=mix(shine,mix(.77,.15,detail.b),detailed);
       #endif
       shine*=1.-hair*.34;

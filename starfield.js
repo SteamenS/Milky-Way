@@ -10,10 +10,14 @@ class Starfield {
     this.pointer = null;
     let seed = 809113;
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-    this.layers = Array.from({length:3}, (_, layer) => Array.from({length:[1580,910,360][layer]}, () => ({
-      x:random(), y:random(), brightness:random(), cold:random() > .31, flare:random() > .94
-    })));
+    this.layers = Array.from({length:3}, (_, layer) => Array.from({length:[8400,4200,1600][layer]}, () => {
+      const azimuth=random()*Math.PI*2, y=random()*2-1;
+      const ring=Math.sqrt(1-y*y);
+      return {x:ring*Math.sin(azimuth), y, z:ring*Math.cos(azimuth),
+        brightness:random(), cold:random()>.16, flare:random()>.955};
+    }));
     this.frame = 0;
+    reducedMotion.addEventListener("change", () => this.request());
   }
 
   resize() {
@@ -68,19 +72,21 @@ class Starfield {
     const [dx,dy] = this.offset;
     c.clearRect(0,0,w,h);
 
-    const yaw = (this.yaw || 0) / (Math.PI*2);
-    const pitch = (this.pitch || 0) * .075;
-    const fraction = value => value - Math.floor(value);
+    const yaw=this.yaw||0,pitch=this.pitch||0;
+    const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    const focal=Math.max(h*.82,w*.39);
     const density = Math.max(.19,Math.min(1,w*h/3_500_000));
     this.layers.forEach((stars,layer) => {
       const parallax = [4,13,28][layer];
       const count=Math.floor(stars.length*density);
       for (let i=0;i<count;i++) {
         const star=stars[i];
-        const x = fraction(star.x - yaw - dx*parallax/w) * w;
-        const edge = 2*x/w-1;
-        const bend = .035*edge*edge * Math.sin(star.y*Math.PI*2);
-        const y = fraction(star.y + pitch + bend - dy*parallax/h) * h;
+        const forward=star.x*sy+star.z*cy;
+        const depth=forward*cp+star.y*sp;
+        if(depth<=.15)continue;
+        const x=w*.5+(focal*(star.x*cy-star.z*sy)-dx*parallax)/depth;
+        const y=h*.5-(focal*(star.y*cp-forward*sp)+dy*parallax)/depth;
+        if(x< -10||x>w+10||y< -10||y>h+10)continue;
         const d = moving && this.pointer ? Math.hypot(x-this.pointer[0],y-this.pointer[1]) : 210;
         const response = Math.max(0,1-d / 175)**2;
         const size = .34+layer*.14+star.brightness**3*.58+response*.30;

@@ -138,19 +138,26 @@ class SkyMap {
   tube(start,end,radius,color,alpha){
     const c=this.c;
     const chord=end.map((v,i)=>v-start[i]),radial=normalize(start.map((v,i)=>v+end[i]));
-    const bow=normalize(cross(chord,radial)).map(n=>n*Math.hypot(...chord)*.27);
-    const steps=12,sides=10;
+    const bow=normalize(cross(chord,radial)).map(n=>n*Math.hypot(...chord)*.08);
+    const view=normalize(this.eye.map((v,k)=>v-(start[k]+end[k])/2));
+    const key=normalize([-.55,.82,.34]);
+    const half=normalize(key.map((v,k)=>v+view[k]));
+    const dot=(a,b)=>a.reduce((sum,v,k)=>sum+v*b[k],0);
+    // Two raised ferrules near the ends give the eye a scale and a circular section.
+    const stations=[0,.055,.06,.085,.09,.28,.5,.72,.91,.915,.94,.945,1];
+    const steps=stations.length-1,sides=18;
     const rings=Array.from({length:steps+1},(_,i)=>{
-      const t=i/steps;
+      const t=stations[i];
+      const collar=(t>=.06&&t<=.085)||(t>=.915&&t<=.94);
       const center=start.map((v,k)=>v+chord[k]*t+bow[k]*t*(1-t));
       const tangent=normalize(chord.map((v,k)=>v+bow[k]*(1-2*t)));
       const normal=normalize(cross(radial,tangent)),binormal=cross(tangent,normal);
       return Array.from({length:sides},(_,j)=>{
         const angle=j*TAU/sides;
         const n=normal.map((v,k)=>v*Math.cos(angle)+binormal[k]*Math.sin(angle));
-        const p=this.project(center.map((v,k)=>v+n[k]*radius));
-        const light=.62+.38*clamp(n[0]*-.45+n[1]*.70+n[2]*.38,-1,1);
-        return {...p,light};
+        const p=this.project(center.map((v,k)=>v+n[k]*radius*(collar?1.32:1)));
+        const light=.16+.64*Math.max(0,dot(n,key))+.92*Math.max(0,dot(n,half))**14;
+        return {...p,light,front:dot(n,view)};
       });
     });
     const rgb=color.slice(1).match(/../g).map(n=>parseInt(n,16));
@@ -158,7 +165,7 @@ class SkyMap {
     for(let i=0;i<steps;i++)for(let j=0;j<sides;j++){
       const next=(j+1)%sides;
       const quad=[rings[i][j],rings[i][next],rings[i+1][next],rings[i+1][j]];
-      if(Math.abs(quad[0].angle-quad[2].angle)>Math.PI)continue;
+      if(Math.abs(quad[0].angle-quad[2].angle)>Math.PI||quad[0].front+quad[1].front<0)continue;
       faces.push({quad,distance:quad[0].distance+quad[2].distance,light:(quad[0].light+quad[2].light)/2});
     }
     c.globalAlpha=alpha;
@@ -166,7 +173,7 @@ class SkyMap {
       c.beginPath();c.moveTo(quad[0].x,quad[0].y);
       for(const point of quad.slice(1))c.lineTo(point.x,point.y);
       c.closePath();
-      const tones=rgb.map(n=>Math.round(light>.65?mix(n,255,(light-.65)*1.1):n*light/.65));
+      const tones=rgb.map(n=>Math.round(light>.75?mix(n,255,Math.min(1,(light-.75)*1.5)):n*light/.75));
       c.fillStyle=c.strokeStyle="rgb("+tones.join(",")+")";c.lineWidth=.48;c.fill();c.stroke();
     }
   }
@@ -197,7 +204,7 @@ class SkyMap {
     const edge=(a,b,opacity,color)=>{
       const start=points[a],end=points[b];
       if(opacity<.003||Math.abs(start.angle-end.angle)>Math.PI)return;
-      this.tube(g.points[a],g.points[b],.0078-f*.0018,color,opacity*alpha);
+      this.tube(g.points[a],g.points[b],.014-f*.004,color,opacity*alpha);
     };
     for(const [a,b] of g.team.edges)edge(a,b,(1-f)*.82,g.team.color);
     for(let i=0;i<points.length;i++){
