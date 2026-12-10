@@ -91,9 +91,10 @@ body.profile-open{background:radial-gradient(ellipse at 24% 41%,#281d3a 0%,trans
 
 /* Dossier reading columns stay outside the portrait viewport. */
 #profile-view .panel {
-  background:linear-gradient(110deg,#111d29f5,#101925df);
-  border:0;border-top:2px solid #bba382;border-radius:2px;
-  padding:clamp(18px,2vw,30px);box-shadow:none;backdrop-filter:none;
+  background:linear-gradient(128deg,#d9ebff15,#17253744 36%,#101d2a66);
+  border:1px solid #cfdeed36;border-top-color:#eee1cc78;border-radius:12px;
+  padding:clamp(18px,2vw,30px);box-shadow:inset 0 1px #ffffff12,0 6px 24px #02070c20;
+  backdrop-filter:blur(3px);
 }
 #profile-view .panel h2 {margin:0 0 18px;font-size:clamp(20px,1.55vw,25px);font-weight:550;color:#eee9df}
 #profile-view .panel dt,#profile-view .panel h3 {

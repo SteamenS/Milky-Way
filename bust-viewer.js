@@ -46,8 +46,19 @@
       const flow=az*24+y*30*style.sweep+1.6*Math.sin(az*3+y*9);
       const wave=(1+Math.cos(flow+1.4*Math.sin(az*2.7-y*11)))*.5;
       const lift=weight*(.005+.006*wave+.009*front);
+      const face=clamp((z-.16)*5,0,1);
+      const ax=Math.abs(x);
+      const patch=(cx,cy,w,h)=>Math.exp(-(((ax-cx)/w)**2+((y-cy)/h)**2));
+      const blush=face*(.82*patch(.19,-.245,.10,.10)+.67*patch(0,-.235,.065,.060))
+                    +.55*patch(.31,-.20,.06,.105);
+      const cool=face*(.72*patch(.14,-.17,.085,.045)+.45*patch(.23,-.38,.11,.14));
+      const golden=face*patch(.09,.025,.22,.11);
+      const mottling=.012*Math.sin(54*x+9*Math.sin(14*z))*Math.sin(39*y-17*z);
+      const pigment=[1+.071*blush-.035*cool+.026*golden,
+                     1-.040*blush+.008*cool+.009*golden,
+                     1-.025*blush+.052*cool-.034*golden];
       for(let j=0;j<3;j++){
-        const skin=colors[k+j]*(y>-.74?style.skin[j]:1);
+        const skin=colors[k+j]*(y>-.74?style.skin[j]*(pigment[j]+mottling):1);
         colors[k+j]=clamp(skin*(1-weight)+weight*style.hair[j]*(.86+.20*wave),0,255);
         p[k+j]+=n[k+j]*lift;
       }
@@ -498,13 +509,13 @@
       float normalZ=sqrt(max(.12,1.-dot(normalXY,normalXY)));
       n=surfaceNormal(n,normalXY/normalZ*detailed*mix(.65,.48,bare));
       shine=mix(shine,mix(.77,.15,detail.b),detailed);
-      if(groomed>.5 && vAlpha>.001){
-        // Fine fibres follow the swept scalp, including at the rear seam.
-        float a=atan(vLocal.x,vLocal.z+.035);
-        float flow=180.*a+vLocal.y*75.+5.*sin(4.*a+vLocal.y*6.)+2.*sin(10.*a-vLocal.y*11.);
-        float fibre=sin(flow)+.44*sin(2.*flow+vLocal.y*22.);
-        surface*=1.+vAlpha*.11*fibre;
-        n=normalize(n+vAlpha*.045*fibre*vec3(cos(a),.22,-sin(a)));
+      if(groomed>.5){
+        float exposed=(1.-vAlpha)*smoothstep(.025,.11,surface.r-surface.b);
+        vec3 sampleAt=vLocal*178.;
+        float resolved=1.-smoothstep(.45,1.3,max(length(dFdx(sampleAt)),length(dFdy(sampleAt))));
+        float grainValue=(skinGrain(sampleAt)-.5)*resolved*exposed;
+        base*=1.+grainValue*vec3(.09,.075,.06);
+        shine=clamp(shine+.09*grainValue,0.,1.);
       }
       if(tripoSkin>.5){
         float exposed=smoothstep(.055,.20,surface.r-surface.b)*smoothstep(.15,.32,surface.r);

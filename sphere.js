@@ -64,8 +64,8 @@ class SkyMap {
         const dx=e.clientX-this.drag.x,dy=e.clientY-this.drag.y;
         if(!this.drag.moved&&Math.hypot(dx,dy)<5)return;
         this.drag.moved=true;
-        this.targetYaw=this.drag.yaw-dx*TAU/(Math.max(300,this.zone.w)*this.zoom);
-        this.targetPitch=clamp(this.drag.pitch+dy/(this.zone.h*this.zoom)*1.3,-.67,.67);
+        this.targetYaw=this.drag.yaw-dx*(TAU*.76)/(Math.max(300,this.zone.w)*this.zoom);
+        this.targetPitch=clamp(this.drag.pitch+dy/(this.zone.h*this.zoom)*1.05,-.67,.67);
       }else if(e.target===this.canvas||e.target===f){
         const hit=this.pick(x,y);if(this.hot===(hit?.obj||null))return;this.hot=hit?.obj||null;f.style.cursor=hit?"pointer":"";
       }else return;
@@ -135,8 +135,8 @@ class SkyMap {
     const cx=(a.x+b.x)/2-dy*bend,cy=(a.y+b.y)/2+dx*bend;
     c.lineCap="round";
     c.beginPath();c.moveTo(a.x,a.y);c.quadraticCurveTo(cx,cy,b.x,b.y);
-    c.strokeStyle=color;c.globalAlpha=opacity*.13;c.lineWidth=4;c.stroke();
-    c.globalAlpha=opacity*.86;c.lineWidth=1.15;c.stroke();
+    c.strokeStyle=color;c.globalAlpha=opacity*.15;c.lineWidth=5.5;c.stroke();
+    c.globalAlpha=opacity*.86;c.lineWidth=2.15;c.stroke();
   }
   line(a,b){const c=this.c;c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke()}
   star(p,r,color,leader){
@@ -228,7 +228,7 @@ class SkyMap {
       this.yaw=this.targetYaw=yaw;this.pitch=this.targetPitch=pitch;this.zoom=this.desiredZoom=zoom;
       if(p===1)this.pose=null;else moving=true;
     }else{
-      const k=reduced?1:1-Math.exp(-dt/65);
+      const k=reduced?1:1-Math.exp(-dt/105);
       this.yaw=mix(this.yaw,this.targetYaw,k);this.pitch=mix(this.pitch,this.targetPitch,k);this.zoom=mix(this.zoom,this.desiredZoom,k);
       moving=moving||Math.abs(this.zoom-this.desiredZoom)+Math.abs(this.yaw-this.targetYaw)+Math.abs(this.pitch-this.targetPitch)>.0005;
     }
