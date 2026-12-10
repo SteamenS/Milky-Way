@@ -36,7 +36,7 @@ class Starfield {
     const rect = this.canvas.getBoundingClientRect();
     this.width = rect.width;
     this.height = rect.height;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 1.8);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 1.4);
     const width = Math.round(this.width * this.dpr);
     const height = Math.round(this.height * this.dpr);
     if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -92,7 +92,7 @@ class Starfield {
     const yaw=this.yaw||0,pitch=this.pitch||0;
     const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
     const focal=Math.max(h*.82,w*.39);
-    const density = Math.max(.19,Math.min(1,w*h/3_500_000));
+    const density = Math.max(.19,Math.min(.62,w*h/3_500_000));
     this.layers.forEach((stars,layer) => {
       const drift = .006 + layer*.004;
       const count=Math.floor(stars.length*density);
@@ -119,7 +119,8 @@ class Starfield {
         c.globalAlpha = (.32+star.brightness*.58)*(.62+.38*shimmer);
         if (star.flare && layer > 0) this.halo(x,y,5+layer*2+response*4,color);
         c.fillStyle = color;
-        c.beginPath(); c.arc(x,y,size,0,Math.PI*2); c.fill();
+        if(size<1.1)c.fillRect(x-size*.8,y-size*.8,size*1.6,size*1.6);
+        else {c.beginPath();c.arc(x,y,size,0,Math.PI*2);c.fill();}
       }
     });
     c.globalAlpha = 1;

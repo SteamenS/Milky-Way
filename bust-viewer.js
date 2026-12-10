@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const TAU = Math.PI * 2;
-  const source = new URL(document.currentScript.src);
+  const source = new URL(typeof document==="undefined"?self.location.href:document.currentScript.src);
   function modelAsset(file) {
     const url = new URL("assets/models/" + file, source);
     if(url.protocol!=="file:")url.search=source.search;
@@ -18,11 +18,87 @@
 
   function unpack(encoded, Type) {
     const raw = atob(encoded);
-    const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
+    const bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
     return new Type(bytes.buffer);
   }
 
-  function prepare(model) {
+  const cuts={
+    rectro:{hair:[64,47,37],skin:[1,1,1],sweep:.72,length:13},
+    lev:{hair:[49,41,38],skin:[.98,.97,.94],sweep:-.67,length:10},
+    malik:{hair:[43,35,33],skin:[.61,.52,.49],sweep:.16,length:6},
+    vera:{hair:[96,59,43],skin:[1.05,1.02,1.01],sweep:-1.08,length:19},
+    irina:{hair:[43,36,39],skin:[.99,.96,.93],sweep:1.04,length:17}
+  };
+
+  // Each lock walks adjacent vertices on the sculpt. Its tapered cross-section
+  // is lifted along the surface normal and both edges meet the scalp.
+  function groom(mesh,style){
+    const {positions:p,normals:n,colors,indices}=mesh, count=p.length/3;
+    const cover=new Float32Array(count), adjacency=new Map(),roots=[];
+    for(let i=0;i<count;i++){
+      const k=i*3,x=p[k],y=p[k+1],z=p[k+2],az=Math.atan2(x,z-.03);
+      const front=(1+Math.cos(az))*.5;
+      const hairline=-.36+.49*front**1.8+.024*Math.sin(az*3+style.sweep);
+      const ear=Math.exp(-((Math.abs(az)-1.48)**2)/.085);
+      const weight=clamp((y-hairline-.12*ear)*85,0,1);
+      cover[i]=weight;
+      const flow=az*24+y*30*style.sweep+1.6*Math.sin(az*3+y*9);
+      const wave=(1+Math.cos(flow+1.4*Math.sin(az*2.7-y*11)))*.5;
+      const lift=weight*(.005+.006*wave+.009*front);
+      for(let j=0;j<3;j++){
+        const skin=colors[k+j]*(y>-.74?style.skin[j]:1);
+        colors[k+j]=clamp(skin*(1-weight)+weight*style.hair[j]*(.86+.20*wave),0,255);
+        p[k+j]+=n[k+j]*lift;
+      }
+      if(weight>.75 && ((Math.imul(i+1,2654435761)>>>0)%43===0))roots.push(i);
+    }
+    mesh.vertexAlpha=Uint8Array.from(cover,w=>Math.round(w*255));
+    mesh.groomed=true;
+    const connect=(a,b)=>{if(cover[a]<.1||cover[b]<.1)return;
+      let list=adjacency.get(a);if(!list)adjacency.set(a,list=[]);
+      if(!list.includes(b))list.push(b);
+    };
+    for(let i=0;i<indices.length;i+=3){
+      const a=indices[i],b=indices[i+1],c=indices[i+2];
+      if(!(cover[a]+cover[b]+cover[c]))continue;
+      connect(a,b);connect(b,a);connect(b,c);connect(c,b);connect(c,a);connect(a,c);
+    }
+    const pos=[],normal=[],col=[],tri=[];
+    for(const root of roots){
+      let current=root,previous=-1;const first=pos.length/3;
+      for(let j=0;j<style.length;j++){
+        const k=current*3, nx=n[k],ny=n[k+1],nz=n[k+2];
+        const dx=style.sweep,dy=-.52+.75*nz,dz=-1;
+        const dot=dx*nx+dy*ny+dz*nz;
+        const tx=dx-dot*nx,ty=dy-dot*ny,tz=dz-dot*nz;
+        const len=Math.hypot(tx,ty,tz)||1;
+        const side=[(ny*tz-nz*ty)/len,(nz*tx-nx*tz)/len,(nx*ty-ny*tx)/len];
+        const taper=Math.sin(Math.PI*(j+.3)/style.length)**.65;
+        for(const lane of [-1,0,1]){
+          const ridge=lane===0?.0028*taper:.0003;
+          for(let d=0;d<3;d++){
+            pos.push(p[k+d]+n[k+d]*ridge+side[d]*lane*.0023*taper);
+            normal.push(n[k+d]+side[d]*lane*.28);
+            col.push(style.hair[d]*(lane===0?1.18:.82));
+          }
+        }
+        if(j){const a=first+(j-1)*3;tri.push(a,a+1,a+3,a+1,a+4,a+3,a+1,a+2,a+4,a+2,a+5,a+4)}
+        let next=-1,best=.14;
+        for(const v of adjacency.get(current)||[]){
+          if(v===previous)continue;
+          const q=v*3,x=p[q]-p[k],y=p[q+1]-p[k+1],z=p[q+2]-p[k+2];
+          const alignment=(tx*x+ty*y+tz*z)/(len*(Math.hypot(x,y,z)||1));
+          if(alignment>best){best=alignment;next=v}
+        }
+        if(next<0)break;previous=current;current=next;
+      }
+    }
+    return {positions:new Float32Array(pos),normals:new Float32Array(normal),colors:new Uint8Array(col),
+      indices:pos.length/3>65535?new Uint32Array(tri):new Uint16Array(tri),hair:true,skin:0,gloss:.29};
+  }
+
+  function prepare(model,style) {
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     const meshes = model.meshes.map(part => {
       const positions = Float32Array.from(unpack(part.positions, Int16Array), value => value / 10000);
@@ -47,6 +123,7 @@
         skin: /skin|derm|face|neck|ear|nose|lip|eyelid/i.test(part.name || "") ? 1 : 0
       };
     });
+    if(style)meshes.push(groom(meshes[0],style));
     const center = min.map((v, i) => (v + max[i]) / 2);
     const scale = 1.94 / Math.max(max[1] - min[1], (max[0] - min[0]) * .84, .001);
     for (const mesh of meshes) {
@@ -57,13 +134,38 @@
     return {meshes,orbits:makeOrbits(meshes,model.orbitHeight),surfaceMap:Boolean(model.surfaceMap)};
   }
 
+  let rectroSource;
+  function loadSculpt(id){
+    if(!rectroSource)rectroSource=fetch(modelAsset("rectro.mesh")).then(async response=>{
+      if(!response.ok)throw Error("Модель недоступна");
+      return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+    }).catch(error=>{rectroSource=null;throw error});
+    return rectroSource.then(model=>prepare(model,cuts[id]));
+  }
+  let sculptWorker;
+  const waiting=new Map();
+  function prepareSculpt(id){
+    if(typeof Worker==="undefined"||location.protocol==="file:")return loadSculpt(id);
+    return new Promise((resolve,reject)=>{
+      if(!sculptWorker){
+        sculptWorker=new Worker(source);
+        sculptWorker.onmessage=({data})=>{
+          const pending=waiting.get(data.id);
+          waiting.delete(data.id);
+          if(data.error)pending.reject(Error(data.error));else pending.resolve(data.model);
+        };
+        sculptWorker.onerror=()=>{
+          sculptWorker.terminate();sculptWorker=null;
+          for(const [key,pending] of waiting)loadSculpt(key).then(pending.resolve,pending.reject);
+          waiting.clear();
+        };
+      }
+      waiting.set(id,{resolve,reject});sculptWorker.postMessage(id);
+    });
+  }
   function loadModel(id) {
     if (models.has(id)) return models.get(id);
-    const pending = (id === "rectro" ? fetch(modelAsset("rectro.mesh")).then(async response => {
-      if (!response.ok) throw Error("Модель недоступна");
-      const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
-      return prepare(await new Response(stream).json());
-    }) : new Promise((resolve, reject) => {
+    const pending = (cuts[id] ? prepareSculpt(id) : new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = modelAsset(id+".js");
       script.onload = () => {
@@ -161,15 +263,16 @@
     const envelope=new Float32Array(Math.ceil(limit*2/clearanceStep)+1);
     const sin=Math.sin(maxPitch),cos=Math.cos(maxPitch);
     for (const mesh of meshes) {
-      for (let i=0;i<mesh.indices.length;i+=3) {
-        let min=Infinity,max=-Infinity,radius=0;
-        for(let j=0;j<3;j++){
-          const offset=mesh.indices[i+j]*3;
-          const x=mesh.positions[offset],y=mesh.positions[offset+1],z=mesh.positions[offset+2];
-          const r=Math.hypot(x,z), vertical=Math.abs(y)*(1-cos)+r*sin;
-          min=Math.min(min,y-vertical);max=Math.max(max,y+vertical);
-          radius=Math.max(radius,r+Math.abs(y)*sin);
-        }
+      const count=mesh.positions.length/3,low=new Float32Array(count),high=new Float32Array(count),extent=new Float32Array(count);
+      for(let v=0;v<count;v++){
+        const j=v*3,y=mesh.positions[j+1],r=Math.hypot(mesh.positions[j],mesh.positions[j+2]);
+        const vertical=Math.abs(y)*(1-cos)+r*sin;
+        low[v]=y-vertical;high[v]=y+vertical;extent[v]=r+Math.abs(y)*sin;
+      }
+      for(let i=0;i<mesh.indices.length;i+=3){
+        const a=mesh.indices[i],b=mesh.indices[i+1],c=mesh.indices[i+2];
+        const min=Math.min(low[a],low[b],low[c]),max=Math.max(high[a],high[b],high[c]);
+        const radius=Math.max(extent[a],extent[b],extent[c]);
         for(let b=Math.max(0,Math.floor((min+limit)/clearanceStep));b<=Math.min(envelope.length-1,Math.floor((max+limit)/clearanceStep));b++){
           envelope[b]=Math.max(envelope[b],radius);
         }
@@ -179,7 +282,7 @@
       const mesh=probes[i], path={...settings,height:faceHeight ?? settings.height};
       let probeRadius=0;
       for(let j=0;j<mesh.positions.length;j+=3)probeRadius=Math.max(probeRadius,Math.hypot(...mesh.positions.subarray(j,j+3)));
-      const margin=probeRadius+.047;
+      const margin=probeRadius+.030;
       const samples=480;
       let scale=1;
       for(let j=0;j<samples;j++){
@@ -215,8 +318,8 @@
   }
   const still = rotation(0,0), zero=[0,0,0];
   const orbitPaths=[
-    {roll:.62, radius:.83,tilt:.34,inclination:.14,height:.02,depth:1.09,speed:.00032,phase:-.37,color:[151,222,239]},
-    {roll:-.66,radius:.88,tilt:-.34,inclination:.13,height:.02,depth:1.15,speed:-.00027,phase:Math.PI+.36,color:[242,160,197]}
+    {roll:.62, radius:.77,tilt:.34,inclination:.14,height:.02,depth:1.02,speed:.00032,phase:-.37,color:[151,222,239]},
+    {roll:-.66,radius:.82,tilt:-.34,inclination:.13,height:.02,depth:1.08,speed:-.00027,phase:Math.PI+.36,color:[242,160,197]}
   ];
   const probes=[spacecraft(false),spacecraft(true)];
   function poses(model, view) {
@@ -265,7 +368,7 @@
   }
 
   function framing(w,h) {
-    const fit=Math.min(h*.685,w*.45);
+    const fit=Math.min(h*.665,w*.408);
     return {fit,centerY:Math.min(h*.72,h*.35+fit*.53)};
   }
 
@@ -291,7 +394,7 @@
     uniform sampler2D portrait;
     uniform float hasPhoto, cutout, textured;
     uniform vec3 fabric;
-    uniform float gloss, skin, opacity, eyes, hair, tripoSkin, fineHair;
+    uniform float gloss, skin, opacity, eyes, hair, tripoSkin, fineHair, groomed;
     #ifdef SURFACE_MAP
     uniform sampler2D detailMap;
     uniform float hasDetail;
@@ -358,6 +461,14 @@
       float weight=smoothstep(.482,.512,vPhoto.z);
       vec3 mapped=mix(texel.rgb,mix(uniformFabric(),texel.rgb,weight),skin);
       vec3 surface=mix(vColor,mapped,hasPhoto*textured*texel.a);
+      if(groomed>.5 && vAlpha>.001){
+        // Fine fibres follow the swept scalp, including at the rear seam.
+        float a=atan(vLocal.x,vLocal.z+.035);
+        float flow=180.*a+vLocal.y*75.+5.*sin(4.*a+vLocal.y*6.)+2.*sin(10.*a-vLocal.y*11.);
+        float fibre=sin(flow)+.44*sin(2.*flow+vLocal.y*22.);
+        surface*=1.+vAlpha*.11*fibre;
+        n=normalize(n+vAlpha*.045*fibre*vec3(cos(a),.22,-sin(a)));
+      }
       if(tripoSkin>.5){
         // Front-view landmarks on the Tripo mesh. Preserve the waterline and
         // correct the broad, dark band baked into the skin below each eye.
@@ -387,6 +498,14 @@
       float normalZ=sqrt(max(.12,1.-dot(normalXY,normalXY)));
       n=surfaceNormal(n,normalXY/normalZ*detailed*mix(.65,.48,bare));
       shine=mix(shine,mix(.77,.15,detail.b),detailed);
+      if(groomed>.5 && vAlpha>.001){
+        // Fine fibres follow the swept scalp, including at the rear seam.
+        float a=atan(vLocal.x,vLocal.z+.035);
+        float flow=180.*a+vLocal.y*75.+5.*sin(4.*a+vLocal.y*6.)+2.*sin(10.*a-vLocal.y*11.);
+        float fibre=sin(flow)+.44*sin(2.*flow+vLocal.y*22.);
+        surface*=1.+vAlpha*.11*fibre;
+        n=normalize(n+vAlpha*.045*fibre*vec3(cos(a),.22,-sin(a)));
+      }
       if(tripoSkin>.5){
         float exposed=smoothstep(.055,.20,surface.r-surface.b)*smoothstep(.15,.32,surface.r);
         vec3 p=vLocal*235.;
@@ -431,7 +550,7 @@
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const uniforms={},attrib={};
-    for(const k of ["rotation","translate","projection","gloss","skin","opacity","hasPhoto","cutout","textured","eyes","hair","hasDetail","tripoSkin","fineHair"])uniforms[k]=gl.getUniformLocation(program,k);
+    for(const k of ["rotation","translate","projection","gloss","skin","opacity","hasPhoto","cutout","textured","eyes","hair","hasDetail","tripoSkin","fineHair","groomed"])uniforms[k]=gl.getUniformLocation(program,k);
     gl.uniform3fv(gl.getUniformLocation(program,"fabric"),fabric.map(c=>c/255));
     for(const k of ["position","normal","color","photoUV","vertexAlpha"]) {
       attrib[k]=gl.getAttribLocation(program,k);gl.enableVertexAttribArray(attrib[k]);
@@ -504,6 +623,7 @@
           gl.uniform1f(uniforms.cutout,mesh.cutout?1:0);
           gl.uniform1f(uniforms.textured,mesh.photoUV?1:0);
           gl.uniform1f(uniforms.eyes,mesh.eyes?1:0);
+          gl.uniform1f(uniforms.groomed,mesh.groomed?1:0);
           gl.uniform1f(uniforms.tripoSkin,mesh.tripoSkin?1:0);
           gl.uniform1f(uniforms.fineHair,mesh.fineHair?1:0);
           gl.uniform1f(uniforms.hair,mesh.hair?1:0);
@@ -520,6 +640,29 @@
         gl.deleteProgram(program);gl.getExtension("WEBGL_lose_context")?.loseContext();
       }
     };
+  }
+  // Cluster dense surfaces only for the software rasterizer. Preserve the GPU mesh.
+  function softwareMesh(mesh){
+    if(mesh.indices.length<45000)return mesh;
+    const representatives=new Map(),vertices=[],remap=new Uint32Array(mesh.positions.length/3);
+    for(let i=0;i<remap.length;i++){
+      const p=i*3, cell=[0,1,2].map(j=>Math.round(mesh.positions[p+j]*42)+128);
+      const key=cell[0]*65536+cell[1]*256+cell[2];
+      if(!representatives.has(key)){representatives.set(key,vertices.length);vertices.push(i)}
+      remap[i]=representatives.get(key);
+    }
+    const indices=[];
+    for(let i=0;i<mesh.indices.length;i+=3){
+      const a=remap[mesh.indices[i]],b=remap[mesh.indices[i+1]],c=remap[mesh.indices[i+2]];
+      if(a!==b&&b!==c&&a!==c)indices.push(a,b,c);
+    }
+    const compact={...mesh,indices:new Uint32Array(indices)};
+    for(const field of ["positions","normals","colors"]){
+      const data=mesh[field],out=new data.constructor(vertices.length*3);
+      vertices.forEach((v,i)=>out.set(data.subarray(v*3,v*3+3),i*3));
+      compact[field]=out;
+    }
+    return compact;
   }
   function software(canvas) {
     const ctx=canvas.getContext('2d');
@@ -546,6 +689,20 @@
       tris.sort((a,b)=>a.z-b.z);for(const t of tris){const v=t.verts;ctx.fillStyle=t.fill;ctx.beginPath();ctx.moveTo(v[t.a],v[t.a+1]);ctx.lineTo(v[t.b],v[t.b+1]);ctx.lineTo(v[t.c],v[t.c+1]);ctx.closePath();ctx.fill()}
     },dispose(){}};
   }
+  if(typeof document==="undefined"){
+    self.onmessage=async({data:id})=>{
+      try{
+        const model=await loadSculpt(id),buffers=new Set();
+        for(const mesh of [...model.meshes,...model.orbits.flatMap(o=>[o.track,o.mesh])]){
+          for(const value of Object.values(mesh))if(ArrayBuffer.isView(value))buffers.add(value.buffer);
+        }
+        // Probe meshes are shared constants and must survive later requests.
+        for(const probe of probes)for(const value of Object.values(probe))if(ArrayBuffer.isView(value))buffers.delete(value.buffer);
+        self.postMessage({id,model},Array.from(buffers));
+      }catch(error){self.postMessage({id,error:error.message})}
+    };
+    return;
+  }
   window.mountBust=function(element,id,name){
     if(!variants.has(id))throw Error('Неизвестный образ');
     let canvas=document.createElement('canvas');
@@ -560,7 +717,9 @@
     if(!renderer)renderer=software(canvas);
     canvas.dataset.renderer=renderer.mode;
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-    const render=t=>{frame=0;if(dead||!mesh)return;const dt=Math.min(100,t-(previous||t));previous=t;
+    const render=t=>{frame=0;if(dead||!mesh)return;
+      if(!reduced.matches && !drag && previous && t-previous<(renderer.mode==="webgl"?30:75)){queue();return}
+      const dt=Math.min(100,t-(previous||t));previous=t;
       const ratio=Math.min(devicePixelRatio||1,renderer.mode==='webgl'?2:1),w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio));
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
       const smoothing=reduced.matches?1:1-Math.exp(-Math.max(dt,16)/48);
@@ -576,7 +735,7 @@
       image.onload=()=>{if(!dead){apply(image);canvas.dataset[status]="ready";queue()}};
       image.src=modelAsset(id+suffix);
     }
-    if(id!=="rectro")loadTexture(".webp",renderer.setPhoto,"texture");
+    if(!cuts[id])loadTexture(".webp",renderer.setPhoto,"texture");
     const shift=(x,y)=>{target.yaw+=x;target.pitch=clamp(target.pitch+y,.065,maxPitch);queue()};
     for(const [label,symbol,action] of [['Повернуть влево','‹',()=>shift(-Math.PI/8,0)],['Исходный ракурс','◎',()=>{target.yaw=home.yaw+Math.round((target.yaw-home.yaw)/TAU)*TAU;target.pitch=home.pitch;queue()}],['Повернуть вправо','›',()=>shift(Math.PI/8,0)]]){const b=document.createElement('button');b.type='button';b.textContent=symbol;b.title=label;b.setAttribute('aria-label',label);b.onclick=action;bar.append(b)}
     canvas.onpointerdown=e=>{if(e.button!==0)return;drag=[e.pointerId,e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};
@@ -586,7 +745,7 @@
     const ro=new ResizeObserver(queue);ro.observe(element);reduced.addEventListener('change',queue);document.addEventListener('visibilitychange',queue);
     loadModel(id).then(model=>{
       if(dead)return;
-      mesh=model;
+      mesh=renderer.mode==="canvas"&&cuts[id]?{...model,meshes:model.meshes.map(softwareMesh)}:model;
       if(model.surfaceMap)loadTexture("-detail.webp",renderer.setDetail,"surface");
       status.hidden=true;canvas.dataset.ready="true";queue();
     }).catch(()=>{if(!dead)status.textContent='Не удалось открыть модель. Обновите страницу.'});

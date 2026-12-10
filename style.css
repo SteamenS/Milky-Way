@@ -88,3 +88,17 @@ body.profile-open{background:radial-gradient(ellipse at 24% 41%,#281d3a 0%,trans
   #profile-view .profile-grid{margin-top:24px}
   #profile-view .panel{margin-top:clamp(108px,17svh,210px)}
 }
+
+/* Dossier reading columns stay outside the portrait viewport. */
+#profile-view .panel {
+  background:linear-gradient(110deg,#111d29f5,#101925df);
+  border:0;border-top:2px solid #bba382;border-radius:2px;
+  padding:clamp(18px,2vw,30px);box-shadow:none;backdrop-filter:none;
+}
+#profile-view .panel h2 {margin:0 0 18px;font-size:clamp(20px,1.55vw,25px);font-weight:550;color:#eee9df}
+#profile-view .panel dt,#profile-view .panel h3 {
+  color:#b5c3cf;font-size:13px;font-weight:450;margin:0 0 4px;
+}
+#profile-view .panel dd,#profile-view .panel p {margin:0;font-size:15px;line-height:1.55}
+#profile-view .panel dd+dt,#profile-view .panel p+h3 {border-top:1px solid #aebfca26;margin-top:12px;padding-top:12px}
+#profile-view .portrait .bust-canvas {left:0;width:100%}
