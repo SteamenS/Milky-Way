@@ -17,6 +17,18 @@ class Starfield {
         brightness:random(), cold:random()>.16, flare:random()>.955};
     }));
     this.frame = 0;
+    this.hover = 0;
+    this.clock = 0;
+    const stops = [[174,207,250],[115,173,246],[205,179,234],[247,216,185],[174,207,250]];
+    this.colors = Array.from({length:128}, (_,i) => {
+      const segment = Math.floor(i / 32), t = (i % 32) / 32;
+      const rgb = stops[segment].map((v,j) => Math.round(v + t * (stops[segment+1][j]-v)));
+      return 'rgb(' + rgb.join(',') + ')';
+    });
+    document.addEventListener("visibilitychange", () => {
+      this.lastFrame = undefined;
+      if (!document.hidden) this.request();
+    });
     reducedMotion.addEventListener("change", () => this.request());
   }
 
@@ -53,9 +65,10 @@ class Starfield {
   }
 
   request() {
-    if (!this.frame) this.frame = requestAnimationFrame(time => {
+    if (!document.hidden && !this.frame) this.frame = requestAnimationFrame(time => {
       this.frame = 0;
-      this.draw(time);
+      if (!this.reducedMotion.matches && time - this.lastFrame < 32) this.request();
+      else this.draw(time);
     });
   }
 
@@ -69,7 +82,11 @@ class Starfield {
     this.lastFrame=time;
     const easing = moving ? 1-Math.exp(-elapsed/78) : 1;
     this.offset = this.offset.map((value,i) => value + (target[i] - value) * easing);
-    const [dx,dy] = this.offset;
+    this.hover += ((moving && this.pointer ? 1 : 0) - this.hover) * easing;
+    if (moving) this.clock += elapsed * .001;
+    const t = moving ? this.clock : 0;
+    const focusX = (this.offset[0]+1)*w*.5, focusY = (this.offset[1]+1)*h*.5;
+    const reach = Math.min(290, Math.max(130, Math.min(w,h)*.24));
     c.clearRect(0,0,w,h);
 
     const yaw=this.yaw||0,pitch=this.pitch||0;
@@ -77,27 +94,36 @@ class Starfield {
     const focal=Math.max(h*.82,w*.39);
     const density = Math.max(.19,Math.min(1,w*h/3_500_000));
     this.layers.forEach((stars,layer) => {
-      const parallax = [4,13,28][layer];
+      const drift = .006 + layer*.004;
       const count=Math.floor(stars.length*density);
       for (let i=0;i<count;i++) {
         const star=stars[i];
         const forward=star.x*sy+star.z*cy;
         const depth=forward*cp+star.y*sp;
         if(depth<=.15)continue;
-        const x=w*.5+(focal*(star.x*cy-star.z*sy)-dx*parallax)/depth;
-        const y=h*.5-(focal*(star.y*cp-forward*sp)+dy*parallax)/depth;
-        if(x< -10||x>w+10||y< -10||y>h+10)continue;
-        const d = moving && this.pointer ? Math.hypot(x-this.pointer[0],y-this.pointer[1]) : 210;
-        const response = Math.max(0,1-d / 175)**2;
-        const size = .34+layer*.14+star.brightness**3*.58+response*.30;
-        if (star.flare && layer > 0) this.halo(x,y,4+layer*2+response*4,star.cold?"#548fcd99":"#f0a8c177");
-        c.globalAlpha = .25 + star.brightness*.55 + response*.19;
-        c.fillStyle = star.cold ? "#c5e1fb" : "#f7e3de";
+        const phase = star.y*4 + star.x*2 + star.brightness*.9;
+        const breath = 1 + drift*Math.sin(t*.19 + phase);
+        let x=w*.5+focal*(star.x*cy-star.z*sy)/depth*breath;
+        let y=h*.5-focal*(star.y*cp-forward*sp)/depth*breath;
+        if(x< -20||x>w+20||y< -20||y>h+20)continue;
+        const rx=x-focusX, ry=y-focusY, radius2=(rx*rx+ry*ry)/(reach*reach);
+        const response = this.hover * Math.exp(-radius2);
+        // The middle contracts and an outer ring opens, like tension in a net.
+        const strain = response*(.45-.34*radius2+.09*Math.sin(t*.65-radius2*2));
+        x -= rx*strain;
+        y -= ry*strain;
+        const shimmer = .5+.5*Math.sin(t*(.7+star.brightness*.45)+phase*2+star.z*5);
+        const size = .40+layer*.16+star.brightness**3*.68+response*.38;
+        const tone = (t*.045+phase*.14+(star.cold?.04:.5))%1;
+        const color = this.colors[Math.floor((tone+1)%1*128)];
+        c.globalAlpha = (.32+star.brightness*.58)*(.62+.38*shimmer);
+        if (star.flare && layer > 0) this.halo(x,y,5+layer*2+response*4,color);
+        c.fillStyle = color;
         c.beginPath(); c.arc(x,y,size,0,Math.PI*2); c.fill();
       }
     });
     c.globalAlpha = 1;
-    if (moving && this.offset.some((v,i) => Math.abs(v-target[i]) > .002)) this.request();
+    if (moving) this.request();
   }
 
   halo(x,y,radius,color) {
