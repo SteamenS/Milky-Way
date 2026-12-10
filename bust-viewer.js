@@ -8,11 +8,11 @@
     if(url.protocol!=="file:")url.search=source.search;
     return url;
   }
-  const variants = new Set(["amina", "malik", "vera", "lev", "irina"]);
+  const variants = new Set(["amina", "malik", "vera", "lev", "irina", "rectro"]);
   const models = new Map();
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const colorBytes = rgb => rgb.map(value => Math.round(clamp(value, 0, 1) * 255));
-  const suitColors={amina:[38,66,69],malik:[46,56,71],vera:[52,60,78],lev:[45,61,73],irina:[51,62,70]};
+  const suitColors={rectro:[39,65,75],amina:[38,66,69],malik:[46,56,71],vera:[52,60,78],lev:[45,61,73],irina:[51,62,70]};
   const maxPitch = .20;
   const clearanceStep = .045;
 
@@ -54,12 +54,16 @@
         mesh.positions[i] = (mesh.positions[i] - center[i % 3]) * scale;
       }
     }
-    return {meshes,orbits:makeOrbits(meshes),surfaceMap:Boolean(model.surfaceMap)};
+    return {meshes,orbits:makeOrbits(meshes,model.orbitHeight),surfaceMap:Boolean(model.surfaceMap)};
   }
 
   function loadModel(id) {
     if (models.has(id)) return models.get(id);
-    const pending = new Promise((resolve, reject) => {
+    const pending = (id === "rectro" ? fetch(modelAsset("rectro.mesh")).then(async response => {
+      if (!response.ok) throw Error("Модель недоступна");
+      const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+      return prepare(await new Response(stream).json());
+    }) : new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = modelAsset(id+".js");
       script.onload = () => {
@@ -72,7 +76,7 @@
       };
       script.onerror = () => { script.remove(); reject(Error("Модель недоступна")); };
       document.head.append(script);
-    }).catch(error => { models.delete(id); throw error; });
+    })).catch(error => { models.delete(id); throw error; });
     models.set(id, pending);
     return pending;
   }
@@ -152,7 +156,7 @@
 
   // The envelope covers each triangle at every allowed yaw and pitch. The probe
   // is treated as a sphere so its wings and antenna clear the model in any attitude.
-  function makeOrbits(meshes) {
+  function makeOrbits(meshes,faceHeight) {
     const limit=2.2;
     const envelope=new Float32Array(Math.ceil(limit*2/clearanceStep)+1);
     const sin=Math.sin(maxPitch),cos=Math.cos(maxPitch);
@@ -172,7 +176,7 @@
       }
     }
     return orbitPaths.map((settings,i)=>{
-      const mesh=probes[i], path={...settings};
+      const mesh=probes[i], path={...settings,height:faceHeight ?? settings.height};
       let probeRadius=0;
       for(let j=0;j<mesh.positions.length;j+=3)probeRadius=Math.max(probeRadius,Math.hypot(...mesh.positions.subarray(j,j+3)));
       const margin=probeRadius+.047;
@@ -572,7 +576,7 @@
       image.onload=()=>{if(!dead){apply(image);canvas.dataset[status]="ready";queue()}};
       image.src=modelAsset(id+suffix);
     }
-    loadTexture(".webp",renderer.setPhoto,"texture");
+    if(id!=="rectro")loadTexture(".webp",renderer.setPhoto,"texture");
     const shift=(x,y)=>{target.yaw+=x;target.pitch=clamp(target.pitch+y,.065,maxPitch);queue()};
     for(const [label,symbol,action] of [['Повернуть влево','‹',()=>shift(-Math.PI/8,0)],['Исходный ракурс','◎',()=>{target.yaw=home.yaw+Math.round((target.yaw-home.yaw)/TAU)*TAU;target.pitch=home.pitch;queue()}],['Повернуть вправо','›',()=>shift(Math.PI/8,0)]]){const b=document.createElement('button');b.type='button';b.textContent=symbol;b.title=label;b.setAttribute('aria-label',label);b.onclick=action;bar.append(b)}
     canvas.onpointerdown=e=>{if(e.button!==0)return;drag=[e.pointerId,e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};

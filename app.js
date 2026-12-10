@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id);
-const portraitFiles={bf:"amina",bm:"malik",wf:"vera",wm:"lev",ik:"irina"};
+const portraitFiles={rectro:"rectro",bf:"amina",bm:"malik",wf:"vera",wm:"lev",ik:"irina"};
 const skyBackground=new Starfield($("starfield"),matchMedia("(prefers-reduced-motion: reduce)"));
 const map=new SkyMap($("field"),team=>navigate("team/"+team.id),p=>openPerson(p),skyBackground);
 new ResizeObserver(()=>skyBackground.resize()).observe($("starfield"));
