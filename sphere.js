@@ -135,8 +135,8 @@ class SkyMap {
     const cx=(a.x+b.x)/2-dy*bend,cy=(a.y+b.y)/2+dx*bend;
     c.lineCap="round";
     c.beginPath();c.moveTo(a.x,a.y);c.quadraticCurveTo(cx,cy,b.x,b.y);
-    c.strokeStyle=color;c.globalAlpha=opacity*.15;c.lineWidth=5.5;c.stroke();
-    c.globalAlpha=opacity*.86;c.lineWidth=2.15;c.stroke();
+    c.strokeStyle=color;c.globalAlpha=opacity*.15;c.lineWidth=9.65;c.stroke();
+    c.globalAlpha=opacity*.86;c.lineWidth=6.30;c.stroke();
   }
   line(a,b){const c=this.c;c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke()}
   star(p,r,color,leader){
